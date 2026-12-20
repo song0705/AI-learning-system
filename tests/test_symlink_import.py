@@ -360,8 +360,8 @@ def test_link_batch_validation_and_never_deletes_originals(
         ],
         include_diagram=True,
     )
-    bad_txt = orig_dir / "notes.txt"
-    bad_txt.write_text("not a pdf or pptx", encoding="utf-8")
+    bad_txt = orig_dir / "unsupported.exe"
+    bad_txt.write_bytes(b"MZ-not-a-study-file")
 
     pptx_bytes = orig_pptx.read_bytes()
     sup_bytes = orig_sup_pdf.read_bytes()
@@ -413,7 +413,7 @@ def test_link_batch_validation_and_never_deletes_originals(
         nested.mkdir(parents=True)
         orig_pptx = orig_pptx.rename(nested / orig_pptx.name)
         (selected / "~$temporary.pptx").touch()
-        (selected / "notes.txt").touch()
+        (selected / "ignored.bin").touch()
         (selected / "outside.pdf").symlink_to(orig_sup_pdf)
         (selected / ".cache").mkdir()
         (selected / ".cache" / "skip.pdf").touch()
@@ -545,7 +545,7 @@ def test_local_pick_files_selected_and_cancelled(
             async def _fake_dialog(*args: Any, **kwargs: Any) -> _FakeProc:
                 assert f"app.{command}(" in args[4]
                 assert "multipleSelectionsAllowed: true" in args[4]
-                assert ('ofType: ["pdf", "pptx"]' in args[4]) == (mode == "files")
+                assert ("ofType: [" in args[4] and '"pdf"' in args[4] and '"md"' in args[4]) == (mode == "files")
                 return _FakeProc(0, b'["/tmp/course"]', b"")
 
             monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_dialog)

@@ -40,44 +40,44 @@ const FONT_STACK =
 
 const LIGHT_THEME_VARIABLES = {
   background: '#FFFFFF',
-  primaryColor: '#F0F9FF',
-  primaryBorderColor: '#38BDF8',
-  primaryTextColor: '#0F172A',
-  secondaryColor: '#F7F9FB',
-  secondaryBorderColor: '#CBD5E1',
-  secondaryTextColor: '#1E293B',
-  tertiaryColor: '#F8FAFC',
-  tertiaryBorderColor: '#CBD5E1',
-  tertiaryTextColor: '#1E293B',
-  lineColor: '#64748B',
-  textColor: '#0F172A',
-  mainBkg: '#F0F9FF',
-  nodeBorder: '#38BDF8',
-  clusterBkg: '#F7F9FB',
-  clusterBorder: '#CBD5E1',
-  edgeLabelBackground: '#FFFFFF',
+  primaryColor: '#FFFFFF',
+  primaryBorderColor: '#8A877F',
+  primaryTextColor: '#1F1F1F',
+  secondaryColor: '#FAF9F6',
+  secondaryBorderColor: '#D5D2CA',
+  secondaryTextColor: '#1F1F1F',
+  tertiaryColor: '#F3F1EC',
+  tertiaryBorderColor: '#D5D2CA',
+  tertiaryTextColor: '#1F1F1F',
+  lineColor: '#9A9893',
+  textColor: '#1F1F1F',
+  mainBkg: '#FFFFFF',
+  nodeBorder: '#8A877F',
+  clusterBkg: '#FAF9F6',
+  clusterBorder: '#D5D2CA',
+  edgeLabelBackground: '#FAF9F6',
   fontSize: '15px',
   fontFamily: FONT_STACK,
 };
 
 const DARK_THEME_VARIABLES = {
-  background: '#131C2E',
-  primaryColor: '#16263E',
-  primaryBorderColor: '#38BDF8',
-  primaryTextColor: '#F1F5F9',
-  secondaryColor: '#1E293B',
-  secondaryBorderColor: '#475569',
-  secondaryTextColor: '#E2E8F0',
-  tertiaryColor: '#0F172A',
-  tertiaryBorderColor: '#334155',
-  tertiaryTextColor: '#E2E8F0',
-  lineColor: '#94A3B8',
-  textColor: '#F1F5F9',
-  mainBkg: '#16263E',
-  nodeBorder: '#38BDF8',
-  clusterBkg: '#0F172A',
-  clusterBorder: '#334155',
-  edgeLabelBackground: '#131C2E',
+  background: '#24231F',
+  primaryColor: '#24231F',
+  primaryBorderColor: '#75726B',
+  primaryTextColor: '#E8E6E1',
+  secondaryColor: '#2C2A25',
+  secondaryBorderColor: '#47443C',
+  secondaryTextColor: '#E8E6E1',
+  tertiaryColor: '#32302A',
+  tertiaryBorderColor: '#47443C',
+  tertiaryTextColor: '#E8E6E1',
+  lineColor: '#75726B',
+  textColor: '#E8E6E1',
+  mainBkg: '#24231F',
+  nodeBorder: '#75726B',
+  clusterBkg: '#2C2A25',
+  clusterBorder: '#47443C',
+  edgeLabelBackground: '#24231F',
   fontSize: '15px',
   fontFamily: FONT_STACK,
 };
@@ -609,12 +609,12 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
 
   if (error) {
     return (
-      <div className="my-4 rounded-xl border border-[#EFECE4] border-l-[3px] border-l-[#D97706] bg-[#FFFDF7] p-4 text-sm dark:border-slate-800 dark:border-l-amber-500/80 dark:bg-amber-950/15">
-        <div className="mb-2 flex items-center gap-2 font-medium text-[#1E293B] dark:text-slate-100">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706] dark:text-amber-400" />
+      <div className="my-4 rounded-md border border-line border-l-[3px] border-l-warn bg-muted p-4 text-sm">
+        <div className="mb-2 flex items-center gap-2 font-medium text-ink">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>Mermaid 渲染回退（可切换至源码编辑微调节点引号）</span>
         </div>
-        <pre className="overflow-x-auto rounded-lg border border-[#E5EAF0] bg-white p-3 font-mono text-xs text-[#334155] dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-300">
+        <pre className="overflow-x-auto rounded border border-line bg-panel p-3 font-mono text-xs text-ink-2">
           {code}
         </pre>
       </div>
@@ -626,23 +626,23 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
 
   return (
     <>
-      <div className="not-prose my-5 overflow-hidden rounded-xl border border-[#E5EAF0] bg-white dark:border-slate-800 dark:bg-[#131C2E]">
+      <div className="mermaid-card not-prose my-5 overflow-hidden rounded-md border border-line bg-panel">
         {/* Header Bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#EDF1F5] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#64748B] dark:border-slate-800 dark:bg-[#0D1525] dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5 font-medium text-[#334155] dark:text-slate-200">
-            <GitBranch className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-sky-400" />
-            知识框架图 · Mermaid
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 text-xs text-ink-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-2">
+            <GitBranch className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate whitespace-nowrap">知识框架图 · Mermaid</span>
           </span>
 
           {diagram && (
-            <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => stepInlineZoom(-INLINE_ZOOM_STEP)}
                 disabled={zoom <= INLINE_MIN_ZOOM}
                 title="缩小图表 (最小 50%)"
                 aria-label="缩小图表"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-2 transition hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
@@ -652,7 +652,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                 onClick={() => setZoom(1.0)}
                 title="点击重置缩放至 100%"
                 aria-label="重置缩放"
-                className="min-w-[44px] rounded-md px-1.5 py-0.5 text-center font-mono text-[11px] font-medium tabular-nums text-[#475569] transition hover:bg-[#EEF2F6] hover:text-[#0284C7] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+                className="min-w-[44px] shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-center font-mono text-[11px] font-medium tabular-nums text-ink-2 transition hover:bg-muted hover:text-accent"
               >
                 {inlineZoomPct}%
               </button>
@@ -663,12 +663,12 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                 disabled={zoom >= INLINE_MAX_ZOOM}
                 title="放大图表 (最大 250%)"
                 aria-label="放大图表"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-2 transition hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
 
-              <span className="mx-1 h-3.5 w-px bg-[#E2E8F0] dark:bg-slate-700" />
+              <span className="mx-1 h-3.5 w-px shrink-0 bg-line" />
 
               <button
                 type="button"
@@ -676,10 +676,10 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                 onClick={openFullscreen}
                 title="全屏查看（支持拖拽平移与滚轮缩放）"
                 aria-label="全屏查看图表"
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#475569] transition hover:bg-[#F0F9FF] hover:text-[#0284C7] dark:text-slate-300 dark:hover:bg-sky-950/50 dark:hover:text-sky-400"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-2 transition hover:bg-selected hover:text-accent"
               >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span>全屏</span>
+                <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="mermaid-label">全屏</span>
               </button>
             </div>
           )}
@@ -688,7 +688,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
         {/* Inline Diagram Body */}
         <div
           ref={bodyRef}
-          className="group relative w-full overflow-x-auto bg-white px-3.5 py-4 dark:bg-[#131C2E]"
+          className="group relative w-full overflow-x-auto bg-panel px-3.5 py-4"
         >
           {diagram ? (
             <>
@@ -701,13 +701,13 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                 className="mermaid-svg-container mx-auto cursor-zoom-in"
                 dangerouslySetInnerHTML={{ __html: diagram.inlineSvg }}
               />
-              <span className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white/90 px-2 py-0.5 text-[11px] font-medium text-[#64748B] opacity-0 shadow-sm backdrop-blur-sm transition group-hover:opacity-100 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
-                <Maximize2 className="h-3 w-3 text-[#0284C7] dark:text-sky-400" />
+              <span className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-md border border-line bg-panel/90 px-2 py-0.5 text-[11px] font-medium text-ink-2 opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
+                <Maximize2 className="h-3 w-3 text-accent" />
                 点击放大
               </span>
             </>
           ) : (
-            <div className="py-8 text-center text-xs text-[#94A3B8]">正在渲染 Mermaid 图表...</div>
+            <div className="py-8 text-center text-xs text-ink-3">正在渲染 Mermaid 图表...</div>
           )}
         </div>
       </div>
@@ -722,21 +722,21 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
             role="dialog"
             aria-modal="true"
             aria-label="Mermaid 知识框架图全屏预览"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-solid/70 p-4 backdrop-blur-sm"
             onClick={closeFullscreen}
           >
             <div
-              className="relative flex h-[88vh] w-[92vw] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl dark:border-slate-800 dark:bg-[#131C2E]"
+              className="relative flex h-[88vh] w-[92vw] flex-col overflow-hidden rounded-md border border-line bg-panel shadow-pop"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Lightbox Top Bar */}
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#EDF1F5] bg-[#F8FAFC] px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0D1525]">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-paper px-4 py-2.5 text-xs">
                 <div className="flex items-center gap-2.5">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F172A] dark:text-slate-100">
-                    <GitBranch className="h-4 w-4 text-[#0284C7] dark:text-sky-400" />
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                    <GitBranch className="h-4 w-4 text-accent" />
                     知识框架图 · Mermaid
                   </span>
-                  <span className="hidden text-[11px] text-[#94A3B8] sm:inline dark:text-slate-500">
+                  <span className="hidden text-[11px] text-ink-3 sm:inline">
                     拖拽平移 · 滚轮缩放 · ESC 退出
                   </span>
                 </div>
@@ -748,7 +748,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                     disabled={modalZoom <= MODAL_MIN_ZOOM}
                     title="缩小 (-)"
                     aria-label="全屏缩小图表"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-2 transition hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </button>
@@ -758,7 +758,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                     onClick={resetModalView}
                     title="点击重置至适应窗口 (0)"
                     aria-label="重置全屏缩放"
-                    className="min-w-[48px] rounded-md px-1.5 py-1 text-center font-mono text-xs font-medium tabular-nums text-[#334155] transition hover:bg-[#EEF2F6] hover:text-[#0284C7] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+                    className="min-w-[48px] rounded-md px-1.5 py-1 text-center font-mono text-xs font-medium tabular-nums text-ink-2 transition hover:bg-muted hover:text-accent"
                   >
                     {modalZoomPct}%
                   </button>
@@ -769,7 +769,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                     disabled={modalZoom >= MODAL_MAX_ZOOM}
                     title="放大 (+)"
                     aria-label="全屏放大图表"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-2 transition hover:bg-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ZoomIn className="h-3.5 w-3.5" />
                   </button>
@@ -778,20 +778,20 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                     type="button"
                     onClick={resetModalView}
                     title="重置位置并适应窗口 (0)"
-                    className="ml-1 inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0284C7] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-sky-800 dark:hover:bg-sky-950/40 dark:hover:text-sky-400"
+                    className="ml-1 inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] font-medium text-ink-2 transition hover:border-line-strong hover:bg-selected hover:text-accent"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>适应窗口</span>
                   </button>
 
-                  <span className="mx-1.5 h-4 w-px bg-[#E2E8F0] dark:bg-slate-700" />
+                  <span className="mx-1.5 h-4 w-px bg-line" />
 
                   <button
                     type="button"
                     onClick={closeFullscreen}
                     title="关闭全屏 (ESC)"
                     aria-label="关闭全屏预览"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] transition hover:bg-[#EEF2F6] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-2 transition hover:bg-muted hover:text-ink"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -805,7 +805,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                 onPointerMove={handleStagePointerMove}
                 onPointerUp={handleStagePointerEnd}
                 onPointerCancel={handleStagePointerEnd}
-                className={`relative flex flex-1 select-none items-center justify-center overflow-hidden bg-[#F7F9FB] dark:bg-[#0F172A] ${
+                className={`relative flex flex-1 select-none items-center justify-center overflow-hidden bg-paper  ${
                   isDragging ? 'cursor-grabbing' : 'cursor-grab'
                 }`}
               >
@@ -813,7 +813,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
                   style={{
                     transform: `translate3d(${modalPan.x}px, ${modalPan.y}px, 0)`,
                   }}
-                  className="rounded-xl border border-[#E5EAF0]/80 bg-white p-5 shadow-sm will-change-transform dark:border-slate-800 dark:bg-[#131C2E]"
+                  className="rounded-md border border-line/80 bg-panel p-5 will-change-transform"
                 >
                   <div
                     ref={modalSvgHostRef}

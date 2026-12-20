@@ -2193,10 +2193,11 @@ def test_skill_docs_templates_and_prompt_builders_enforce_readability_logic_hier
         "数字编号",
         "为什么",
         "散文过渡废话",
-        "定义/本质",
         "对比矩阵表",
         "克制加粗",
         "严禁满篇加粗",
+        "PPT 没讲的不写",
+        "5–10 行",
     )
     forbidden_directives = (
         # Outdated inline page/slide citation directives
@@ -2219,46 +2220,49 @@ def test_skill_docs_templates_and_prompt_builders_enforce_readability_logic_hier
         "倒金字塔",
         # Outdated bolding phrasing that encouraged over-bolding
         "关键词加粗前置",
+        # Contradictory rules eliminated in Skill cleanup
+        "每个知识点内部按固定结构化维度展开",
+        "各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」",
+        "非核心拓展：",
     )
 
     def _assert_enforces_outline_standard(text: str, label: str) -> None:
-        if label != "AGENTS.md":
-            assert "一题一义" in text and "禁止给原标题追加关键词" in text, label
-            assert "禁止自造术语" in text and "方法签名" in text, label
+        assert "一题一义" in text and "禁止给原标题追加关键词" in text, label
+        assert "禁止自造术语" in text, label
         for term in required_terms:
             assert term in text, f"{label} missing '{term}'"
         assert "严禁" in text and "页码" in text, f"{label} missing no-inline-page-number prohibition"
         assert "表格" in text and "不加粗" in text, f"{label} missing table bold-restraint rule"
         assert "## 引用资料" in text, f"{label} missing end-of-note `## 引用资料` rule"
         for bad in forbidden_directives:
-            assert bad not in text, f"{label} still contains outdated directive '{bad}'"
+            assert bad not in text, f"{label} still contains outdated/contradictory directive '{bad}'"
 
-    # 1. Skill docs, note-template, adaptive-modes, all 3 templates, and AGENTS.md
+    # 1. Single source of truth in note-template.md + lean reference pointers in sibling docs
     repo_root = Path(__file__).resolve().parents[1]
     skill_root = repo_root / ".agents" / "skills" / "pdf-review-notes"
-    doc_files = [
-        ("SKILL.md", skill_root / "SKILL.md"),
-        ("note-template.md", skill_root / "references" / "note-template.md"),
-        ("adaptive-modes.md", skill_root / "references" / "adaptive-modes.md"),
-        ("cs_engineering.md", skill_root / "references" / "templates" / "cs_engineering.md"),
-        ("stem_math.md", skill_root / "references" / "templates" / "stem_math.md"),
-        ("concept_memory.md", skill_root / "references" / "templates" / "concept_memory.md"),
-        ("AGENTS.md", repo_root / "AGENTS.md"),
-    ]
-    for label, path in doc_files:
-        text = path.read_text(encoding="utf-8")
-        _assert_enforces_outline_standard(text, label)
-
     note_tpl_text = (skill_root / "references" / "note-template.md").read_text(encoding="utf-8")
-    assert "## 知识点总结框架：层次性 · 逻辑性 · 可读性写作铁律" in note_tpl_text
+    _assert_enforces_outline_standard(note_tpl_text, "note-template.md")
+
+    for label, path in (
+        ("SKILL.md", skill_root / "SKILL.md"),
+        ("adaptive-modes.md", skill_root / "references" / "adaptive-modes.md"),
+        ("AGENTS.md", repo_root / "AGENTS.md"),
+    ):
+        text = path.read_text(encoding="utf-8")
+        assert "note-template.md" in text, f"{label} should point to single-source note-template.md"
+        assert "PPT 没讲" in text, f"{label} missing PPT scope boundary"
+        assert "## 引用资料" in text, f"{label} missing end-of-note `## 引用资料` rule"
+        for bad in forbidden_directives:
+            assert bad not in text, f"{label} still contains outdated/contradictory directive '{bad}'"
 
     import re as _re
 
     for tpl_name in ("cs_engineering.md", "stem_math.md", "concept_memory.md"):
         tpl_text = (skill_root / "references" / "templates" / tpl_name).read_text(encoding="utf-8")
-        callout_idx = tpl_text.index("写作铁律：知识点总结框架")
+        assert "note-template.md" in tpl_text, f"{tpl_name} should reference single-source note-template.md"
+        for bad in forbidden_directives:
+            assert bad not in tpl_text, f"{tpl_name} still contains outdated/contradictory directive '{bad}'"
         code_fence_idx = tpl_text.index("```markdown")
-        assert callout_idx < code_fence_idx, f"{tpl_name} callout should appear above template block"
         # Inside the markdown template skeleton (before `## 引用资料`):
         skeleton = tpl_text[code_fence_idx:]
         body_before_refs = skeleton[: skeleton.index("## 引用资料")]
@@ -2266,7 +2270,7 @@ def test_skill_docs_templates_and_prompt_builders_enforce_readability_logic_hier
         assert not _re.search(r"\(P\d+|\(Slide\s*\d+|对应原书\s*P", body_before_refs), (
             f"{tpl_name} skeleton body still contains inline page/slide citation markers"
         )
-        # Verify pure-noun numbered outline (`## 1.` + `### 1.1` + `## 2.` + `### 2.1`), `★`, `> [!info]-`
+        # Verify pure-noun numbered outline (`## 1.` + `### 1.1` + `## 2.` + `### 2.1`), `★`, no contradictory non-core extension
         assert _re.search(r"^## 1\.\s+\S+", body_before_refs, _re.MULTILINE), (
             f"{tpl_name} skeleton missing numbered H2 `## 1. ...`"
         )
@@ -2274,7 +2278,7 @@ def test_skill_docs_templates_and_prompt_builders_enforce_readability_logic_hier
             f"{tpl_name} skeleton missing numbered H3 `### 1.1 ...`"
         )
         assert "★" in body_before_refs, f"{tpl_name} skeleton missing `★` key focus marker"
-        assert "> [!info]-" in body_before_refs, f"{tpl_name} skeleton missing `> [!info]-` extension block"
+        assert "非核心拓展" not in body_before_refs, f"{tpl_name} skeleton should not encourage out-of-scope extensions"
         # Verify ZERO blog-style question or lyrical headings inside skeleton
         assert not _re.search(
             r"^#{2,3}\s+.*(?:为什么|如何理解|从\s*\S+\s*到\s*\S+|？|\?)",

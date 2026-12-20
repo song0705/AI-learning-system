@@ -8,11 +8,20 @@ from ai_learning.teaching import TEACHING_RULE
 def test_shared_teaching_guidance():
     for prompt in (_WRITING_QUALITY_COMPACT, _WRITING_QUALITY_RULE, SYSTEM_PROMPT):
         assert TEACHING_RULE in prompt
+        assert "```algo-viz" in prompt
+        assert "shortest_path_compare" in prompt
+        assert "```visual-html" in prompt
 
 
 @pytest.mark.parametrize("outer", ["```", "````"])
 def test_canvas_diagram_followed_by_quiz(outer):
-    note = "# 关系\n```mermaid\ngraph LR\nA-->B\n```\n```sql\nSELECT 1\n```\n> [!question]- 题目\n> 答案"
+    note = (
+        "# 关系\n"
+        "```mermaid\ngraph LR\nA-->B\n```\n"
+        "```algo-viz\npreset: key_indexed_counting\ninput: [d, a, c]\n```\n"
+        "```sql\nSELECT 1\n```\n"
+        "> [!question]- 题目\n> 答案"
+    )
     message = f"说明\n{outer}canvas\n{note}\n"
     assert extract_canvas_markdown(message) is None
     assert extract_canvas_markdown(message + outer + "\n附言") == note
@@ -37,11 +46,21 @@ def test_chapter_explanation_uses_chapter_scope():
 
 
 def test_slides_first_and_coverage_rule():
+    from ai_learning.teaching import get_subject_supplement_path
+
     for prompt in (_WRITING_QUALITY_COMPACT, _WRITING_QUALITY_RULE, SYSTEM_PROMPT):
         assert "PPT 优先" in prompt
+        assert "PPT 没讲的不写" in prompt
         assert "逐项对照正文补漏" in prompt
         assert "未核对范围" in prompt
+        assert "5–10 行" in prompt
+        assert "union_find" in prompt and "visual-html" in prompt
         assert "先核对可用教材" not in prompt
+        assert "Chen 记法" not in prompt
+        assert "方法签名" not in prompt
+
+    assert get_subject_supplement_path("数据库系统") == ".agents/skills/pdf-review-notes/references/subjects/database.md"
+    assert get_subject_supplement_path("数据结构与算法") is None
 
 
 def test_course_excerpts_prioritize_slides_and_include_late_lectures(tmp_path):

@@ -1,22 +1,18 @@
 import { markdownUrl } from '../utils/markdownUrl';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import { remarkMathProse } from '../utils/remarkMathProse';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import type { Components } from 'react-markdown';
 import {
-  AlertTriangle,
-  BookOpen,
-  CheckCircle2,
+  ChevronLeft,
   ChevronRight,
-  FileText,
-  Folder,
-  HelpCircle,
-  Info,
-  Lightbulb,
-  ListChecks,
-  Tag,
+  Maximize2,
+  Pause,
+  Play,
+  RotateCcw,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -27,7 +23,7 @@ import {
   splitObsidianCallouts,
   type CalloutFold,
 } from '../utils/obsidianMarkdown';
-import { visualSteps } from '../utils/visualSteps';
+import { extractStepLabel, visualSteps } from '../utils/visualSteps';
 import { MermaidBlock } from './MermaidBlock';
 
 interface ObsidianMarkdownProps {
@@ -56,38 +52,34 @@ function getCalloutTheme(type: string): CalloutTheme {
     case 'tldr':
       return {
         label: type === 'summary' ? '内容摘要' : '本章脉络',
-        cardClass:
-          'border border-[#E2EDF8] border-l-[3px] border-l-[#0284C7] bg-[#F7FBFF] dark:border-slate-800 dark:border-l-sky-400 dark:bg-sky-950/20',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <ListChecks className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-sky-400" />,
+        cardClass: 'border-l-2 border-line-strong pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-ink-3',
+        icon: null,
       };
     case 'info':
       return {
         label: '说明信息',
-        cardClass:
-          'border border-[#E2EDF8] border-l-[3px] border-l-[#0284C7] bg-[#F7FBFF] dark:border-slate-800 dark:border-l-sky-400 dark:bg-sky-950/20',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <Info className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-sky-400" />,
+        cardClass: 'border-l-2 border-line-strong pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-ink-3',
+        icon: null,
       };
     case 'tip':
     case 'hint':
     case 'important':
       return {
         label: '推导提示',
-        cardClass:
-          'border border-[#E5EAF0] border-l-[3px] border-l-[#0D9488] bg-[#F8FAFC] dark:border-slate-800 dark:border-l-teal-500/80 dark:bg-[#131C2E]',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <Lightbulb className="h-4 w-4 shrink-0 text-[#0D9488] dark:text-teal-400" />,
+        cardClass: 'border-l-2 border-line-strong pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-ink-3',
+        icon: null,
       };
     case 'success':
     case 'check':
     case 'done':
       return {
         label: '要点确认',
-        cardClass:
-          'border border-[#E5EAF0] border-l-[3px] border-l-[#0D9488] bg-[#F8FAFC] dark:border-slate-800 dark:border-l-teal-500/80 dark:bg-[#131C2E]',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0D9488] dark:text-teal-400" />,
+        cardClass: 'border-l-2 border-line-strong pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-ink-3',
+        icon: null,
       };
     case 'warning':
     case 'caution':
@@ -96,37 +88,52 @@ function getCalloutTheme(type: string): CalloutTheme {
     case 'bug':
       return {
         label: '易错提醒',
-        cardClass:
-          'border border-[#EFECE4] border-l-[3px] border-l-[#D97706] bg-[#FFFDF7] dark:border-slate-800 dark:border-l-amber-500/80 dark:bg-amber-950/15',
-        titleColor: 'text-[#1E293B] dark:text-slate-100',
-        icon: <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706] dark:text-amber-400" />,
+        cardClass: 'border-l-2 border-warn/70 pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-warn',
+        icon: null,
       };
     case 'question':
     case 'faq':
     case 'help':
       return {
         label: '主动回忆自测',
-        cardClass:
-          'border border-[#E2E8F0] bg-white hover:border-[#BAE6FD] open:border-[#BAE6FD] dark:border-slate-800 dark:bg-[#131C2E] dark:hover:border-sky-800/70 dark:open:border-sky-800/70',
-        summaryHoverClass: 'hover:bg-[#F8FBFF] dark:hover:bg-sky-950/20',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <HelpCircle className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-sky-400" />,
+        cardClass: 'rounded-md border border-line bg-panel',
+        summaryHoverClass: 'hover:bg-muted',
+        titleColor: 'text-[13.5px] font-semibold text-ink',
+        icon: null,
         isQuestionCard: true,
       };
     case 'note':
     default:
       return {
         label: '核心定义',
-        cardClass:
-          'border border-[#E2EDF8] border-l-[3px] border-l-[#0284C7] bg-[#F7FBFF] dark:border-slate-800 dark:border-l-sky-400 dark:bg-sky-950/20',
-        titleColor: 'text-[#0F172A] dark:text-slate-100',
-        icon: <BookOpen className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-sky-400" />,
+        cardClass: 'border-l-2 border-line-strong pl-4 py-0.5',
+        titleColor: 'text-[12px] font-semibold tracking-wide text-ink-3',
+        icon: null,
       };
   }
 }
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkMathProse];
+const CodeBlock = React.lazy(() => import('./CodeBlock'));
 const MathMarkdown = React.lazy(() => import('./MathMarkdown'));
+const AlgoVizBlock = React.lazy(() => import('./algoViz/AlgoVizBlock'));
+const VisualHtmlBlock = React.lazy(() => import('./VisualHtmlBlock'));
+const LearnQuestionCard = React.lazy(() =>
+  import('./learnHarness/LearnQuestionCard').then((m) => ({ default: m.LearnQuestionCard }))
+);
+const LearnPlanCard = React.lazy(() =>
+  import('./learnHarness/LearnPlanCard').then((m) => ({ default: m.LearnPlanCard }))
+);
+const LearnProblemCard = React.lazy(() =>
+  import('./learnHarness/LearnProblemCard').then((m) => ({ default: m.LearnProblemCard }))
+);
+const ProbeSummaryCard = React.lazy(() =>
+  import('./learnHarness/ProbeSummaryCard').then((m) => ({ default: m.ProbeSummaryCard }))
+);
+const LearnConcludeCard = React.lazy(() =>
+  import('./learnHarness/LearnConcludeCard').then((m) => ({ default: m.LearnConcludeCard }))
+);
 
 const FrontmatterHeader: React.FC<{
   data: Record<string, unknown>;
@@ -155,87 +162,56 @@ const FrontmatterHeader: React.FC<{
 
   if (!hasAny) return null;
 
-  const isMastered = mastery.includes('已掌握') || mastery.includes('精通');
+  const statusParts: string[] = [];
+  if (mastery) statusParts.push(mastery);
+  if (pages) statusParts.push(`页码 ${pages}`);
+  if (chaptersCompleted !== null && chaptersTotal !== null) {
+    statusParts.push(`进度 ${chaptersCompleted}/${chaptersTotal} 章`);
+  }
+  if (updated) statusParts.push(`更新于 ${updated}`);
 
   return (
-    <div className="not-prose mb-6 rounded-xl border border-[#E5EAF0] bg-[#F8FAFC] px-4 py-3.5 dark:border-slate-800 dark:bg-[#131C2E]">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#475569] dark:text-slate-300">
-        {subjectDisplay && (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Folder className="h-3.5 w-3.5 text-[#94A3B8] dark:text-slate-500" />
-            <span className="text-[#64748B] dark:text-slate-400">学科</span>
-            <span className="text-[#1E293B] dark:text-slate-100">{subjectDisplay}</span>
-          </span>
-        )}
-        {mastery && (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isMastered ? 'bg-[#0284C7] dark:bg-sky-400' : 'bg-[#94A3B8] dark:bg-slate-500'
-              }`}
-            />
-            <span className="text-[#64748B] dark:text-slate-400">掌握度</span>
-            <span className="text-[#1E293B] dark:text-slate-100">{mastery}</span>
-          </span>
-        )}
-        {pages && (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <FileText className="h-3.5 w-3.5 text-[#94A3B8] dark:text-slate-500" />
-            <span className="text-[#64748B] dark:text-slate-400">页码</span>
-            <span className="text-[#1E293B] dark:text-slate-100">{pages}</span>
-          </span>
-        )}
-        {chaptersCompleted !== null && chaptersTotal !== null && (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="text-[#64748B] dark:text-slate-400">进度</span>
-            <span className="text-[#1E293B] dark:text-slate-100">
-              {chaptersCompleted} / {chaptersTotal} 章
-            </span>
-          </span>
-        )}
-        {updated && (
-          <span className="ml-auto text-[11px] text-[#94A3B8] dark:text-slate-500">
-            更新于 {updated}
-          </span>
-        )}
-      </div>
-
-      {(concepts.length > 0 || tags.length > 0) && (
-        <div className="mt-3 flex flex-col gap-2 border-t border-[#E5EAF0] pt-3 dark:border-slate-800">
-          {concepts.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-                核心概念
-              </span>
-              {concepts.map((concept) => (
+    <div className="not-prose mb-5 grid grid-cols-[72px_1fr] gap-x-3 gap-y-1 border-y border-line py-2.5 text-[12px]">
+      {subjectDisplay && (
+        <>
+          <div className="text-ink-3">学科</div>
+          <div className="text-ink-2">{subjectDisplay}</div>
+        </>
+      )}
+      {statusParts.length > 0 && (
+        <>
+          <div className="text-ink-3">状态</div>
+          <div className="text-ink-2">{statusParts.join(' · ')}</div>
+        </>
+      )}
+      {concepts.length > 0 && (
+        <>
+          <div className="text-ink-3">概念</div>
+          <div className="text-ink-2">
+            {concepts.map((concept, idx) => (
+              <React.Fragment key={concept}>
+                {idx > 0 && <span className="text-ink-3">，</span>}
                 <button
-                  key={concept}
                   type="button"
                   onClick={() => onConceptClick?.(concept)}
-                  className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-xs font-medium text-[#0284C7] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-sky-400 dark:hover:border-sky-800 dark:hover:bg-sky-950/40"
+                  className="inline text-left text-ink-2 transition hover:text-accent hover:underline"
                 >
                   {concept}
                 </button>
-              ))}
-            </div>
-          )}
-
-          {tags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
-                标签
-              </span>
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 rounded-md bg-[#EEF2F6] px-2 py-0.5 text-[11px] font-medium text-[#475569] dark:bg-slate-800 dark:text-slate-400"
-                >
-                  <Tag className="h-2.5 w-2.5 opacity-65" />#{tag.replace(/^#/, '')}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+              </React.Fragment>
+            ))}
+          </div>
+        </>
+      )}
+      {tags.length > 0 && (
+        <>
+          <div className="text-ink-3">标签</div>
+          <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-ink-3">
+            {tags.map((tag) => (
+              <span key={tag}>#{tag.replace(/^#/, '')}</span>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
@@ -287,6 +263,122 @@ const MarkdownRendererCore: React.FC<MarkdownRendererCoreProps> = React.memo(
               const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
               return <MermaidBlock code={codeStr} isDark={isDark} />;
             }
+            if (/\blanguage-(?:algo-viz|algoviz|algo|interactive)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-5 flex h-44 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载交互演示…
+                    </div>
+                  }
+                >
+                  <AlgoVizBlock source={codeStr} isDark={isDark} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:visual-html|interactive-html|html-viz|viz-html|visual-lab)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-5 flex h-44 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载交互可视化图…
+                    </div>
+                  }
+                >
+                  <VisualHtmlBlock source={codeStr} isDark={isDark} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:learn-question|learnquestion)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-3 flex h-24 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载交互题目…
+                    </div>
+                  }
+                >
+                  <LearnQuestionCard source={codeStr} isDark={isDark} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:learn-plan|learnplan)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-3 flex h-24 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载学习路线图…
+                    </div>
+                  }
+                >
+                  <LearnPlanCard source={codeStr} isDark={isDark} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:learn-problem|learnproblem)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-3 flex h-24 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载练习题…
+                    </div>
+                  }
+                >
+                  <LearnProblemCard source={codeStr} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:probe-summary|probesummary|probe-done)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-3 flex h-20 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载摸底诊断…
+                    </div>
+                  }
+                >
+                  <ProbeSummaryCard source={codeStr} />
+                </React.Suspense>
+              );
+            }
+            if (/\blanguage-(?:learn-conclude|learnconclude)\b/i.test(className)) {
+              const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+              return (
+                <React.Suspense
+                  fallback={
+                    <div className="not-prose my-3 flex h-16 items-center justify-center rounded-md border border-line bg-paper text-xs text-ink-2">
+                      正在加载结题记录…
+                    </div>
+                  }
+                >
+                  <LearnConcludeCard source={codeStr} />
+                </React.Suspense>
+              );
+            }
+            const langMatch = /\blanguage-([^\s]+)/i.exec(className);
+            const codeStr = String(codeEl.props?.children ?? '').replace(/\n$/, '');
+            return (
+              <React.Suspense
+                fallback={
+                  <div className="not-prose my-4 overflow-hidden rounded-md border border-line bg-muted/85">
+                    <div className="border-b border-line/80 bg-paper/70 px-3.5 py-1.5 font-mono text-[11px] text-ink-3">
+                      {langMatch?.[1]?.toUpperCase() || 'Code'}
+                    </div>
+                    <pre className="m-0 overflow-x-auto border-0 bg-transparent px-4 py-3 font-mono text-[13px] leading-[1.68] text-ink">
+                      <code>{codeStr}</code>
+                    </pre>
+                  </div>
+                }
+              >
+                <CodeBlock code={codeStr} language={langMatch?.[1]} />
+              </React.Suspense>
+            );
           }
           return <pre {...props}>{children}</pre>;
         },
@@ -296,7 +388,7 @@ const MarkdownRendererCore: React.FC<MarkdownRendererCoreProps> = React.memo(
           if (isInline) {
             return (
               <code
-                className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[0.86em] font-medium text-[#1E293B] before:content-none after:content-none dark:bg-slate-800 dark:text-slate-200"
+                className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.86em] font-medium text-ink before:content-none after:content-none"
                 {...props}
               >
                 {children}
@@ -328,7 +420,7 @@ const MarkdownRendererCore: React.FC<MarkdownRendererCoreProps> = React.memo(
                   onWikilinkClickRef.current?.(target);
                 }}
                 title={`在画布打开：${target}`}
-                className="inline rounded px-0.5 align-baseline font-medium text-[#0284C7] underline decoration-sky-300 decoration-[1.5px] underline-offset-4 transition hover:bg-sky-50 hover:text-[#0369A1] hover:decoration-[#0284C7] dark:text-sky-400 dark:decoration-sky-700 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+                className="inline rounded px-0.5 align-baseline font-medium text-accent underline decoration-accent decoration-[1.5px] underline-offset-4 transition hover:bg-selected hover:text-accent hover:decoration-accent"
               >
                 {children}
               </button>
@@ -340,7 +432,7 @@ const MarkdownRendererCore: React.FC<MarkdownRendererCoreProps> = React.memo(
               href={href}
               target="_blank"
               rel="noreferrer"
-              className="font-medium text-[#0284C7] underline decoration-sky-300 underline-offset-4 transition hover:text-[#0369A1] hover:decoration-[#0284C7] dark:text-sky-400 dark:decoration-sky-700 dark:hover:text-sky-300"
+              className="font-medium text-accent underline decoration-accent underline-offset-4 transition hover:text-accent hover:decoration-accent"
               {...props}
             >
               {children}
@@ -353,25 +445,25 @@ const MarkdownRendererCore: React.FC<MarkdownRendererCoreProps> = React.memo(
             <span
               role="figure"
               aria-label={alt || '教材插图'}
-              className="my-5 block overflow-hidden rounded-xl border border-[#E5EAF0] bg-[#F8FAFC] dark:border-slate-800 dark:bg-[#131C2E]"
+              className="my-5 block overflow-hidden rounded-md border border-line bg-paper"
             >
               <span
-                className="group relative flex cursor-zoom-in items-center justify-center bg-white p-3 dark:bg-[#0F172A]/80"
+                className="group relative flex cursor-zoom-in items-center justify-center bg-panel p-3"
                 onClick={() => onImageZoomRef.current?.(src, alt || '教材插图')}
               >
                 <img
                   src={src}
                   alt={alt || '教材插图'}
                   loading="lazy"
-                  className="my-0 max-h-[420px] w-auto rounded-lg object-contain"
+                  className="my-0 max-h-[420px] w-auto rounded object-contain"
                 />
-                <span className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">
+                <span className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-solid/75 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">
                   <ZoomIn className="h-3 w-3" />
                   查看大图
                 </span>
               </span>
               {alt && (
-                <span className="block border-t border-[#E5EAF0] px-3.5 py-2 text-center text-xs text-[#64748B] dark:border-slate-800 dark:text-slate-400">
+                <span className="block border-t border-line px-3.5 py-2 text-center text-xs text-ink-2">
                   {alt}
                 </span>
               )}
@@ -406,23 +498,186 @@ function VisualSteps({ title, steps, render }: {
   render: (step: string) => React.ReactNode;
 }) {
   const [index, setIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const labels = useMemo(() => steps.map((s, i) => extractStepLabel(s, i)), [steps]);
   const last = index === steps.length - 1;
-  return (
-    <section aria-label={title} className="visual-steps my-5 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-4 py-3 dark:bg-slate-800">
-        <span className="text-sm font-semibold">{title}</span>
-        <div className="flex items-center gap-2 text-sm print:hidden">
-          <button type="button" disabled={!index} onClick={() => setIndex(index - 1)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 enabled:hover:bg-slate-200 disabled:opacity-40 dark:border-slate-600 dark:enabled:hover:bg-slate-700">上一步</button>
-          <span className="tabular-nums">{index + 1} / {steps.length}</span>
-          <button type="button" onClick={() => setIndex(last ? 0 : index + 1)}
-            className="rounded-lg bg-teal-700 px-3 py-1.5 text-white hover:bg-teal-800">{last ? '重新演示' : '下一步'}</button>
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => {
+      setIndex((cur) => {
+        if (cur >= steps.length - 1) {
+          setIsPlaying(false);
+          return cur;
+        }
+        return cur + 1;
+      });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, steps.length]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === 'ArrowRight' && index < steps.length - 1) {
+      e.preventDefault();
+      setIsPlaying(false);
+      setIndex(index + 1);
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      setIsPlaying(false);
+      setIndex(index - 1);
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      if (last) {
+        setIndex(0);
+        setIsPlaying(true);
+      } else {
+        setIsPlaying((p) => !p);
+      }
+    }
+  };
+
+  const renderSurface = (fullscreen: boolean) => (
+    <section
+      aria-label={title}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      className={`visual-steps not-prose overflow-hidden rounded-md border border-line bg-paper outline-none focus-visible:ring-2 focus-visible:ring-accent/35   ${
+        fullscreen ? 'flex h-full flex-col' : 'my-5'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-bold text-ink">
+            {title}
+          </span>
+          <span className="shrink-0 rounded-full bg-selected px-2 py-0.5 text-[11px] font-semibold tabular-nums text-accent">
+            {index + 1} / {steps.length}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs print:hidden">
+          <button
+            type="button"
+            disabled={!index}
+            onClick={() => {
+              setIsPlaying(false);
+              setIndex(index - 1);
+            }}
+            className="inline-flex items-center gap-0.5 rounded border border-line bg-panel px-2.5 py-1.5 font-medium text-ink-2 transition enabled:hover:bg-muted disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>上一步</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              setIndex(last ? 0 : index + 1);
+            }}
+            className="inline-flex items-center gap-0.5 rounded bg-solid px-3 py-1.5 font-semibold text-solid-fg transition hover:bg-solid-hover"
+          >
+            <span>{last ? '重新演示' : '下一步'}</span>
+            {!last && <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (last) {
+                setIndex(0);
+                setIsPlaying(true);
+              } else {
+                setIsPlaying((p) => !p);
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1.5 font-medium transition ${
+              isPlaying
+                ? 'border-accent bg-selected text-accent'
+                : 'border-line bg-panel text-ink-2 hover:bg-muted'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span>{isPlaying ? '暂停' : '自动播放'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              setIndex(0);
+            }}
+            title="重置到第一步"
+            className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-1.5 font-medium text-ink-2 transition hover:bg-muted"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((f) => !f)}
+            title={fullscreen ? '退出全屏' : '全屏演示'}
+            className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-1.5 font-medium text-ink-2 transition hover:bg-muted"
+          >
+            {fullscreen ? <X className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
         </div>
       </div>
-      <div className="h-1 bg-slate-100 dark:bg-slate-800 print:hidden">
-        <div className="h-full bg-teal-600 motion-safe:transition-all" style={{ width: (index + 1) / steps.length * 100 + '%' }} />
+
+      {/* Step Pills Navigation */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-paper px-4 py-2 print:hidden">
+        {labels.map((label, i) => {
+          const active = i === index;
+          const done = i < index;
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={() => {
+                setIsPlaying(false);
+                setIndex(i);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition ${
+                active
+                  ? 'border-line bg-muted font-semibold text-warn'
+                  : done
+                  ? 'border-line bg-muted text-ok'
+                  : 'border-line bg-panel text-ink-2 hover:text-ink-2'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  active
+                    ? 'bg-warn'
+                    : done
+                    ? 'bg-ok'
+                    : 'bg-line-strong'
+                }`}
+              />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </div>
-      <div aria-live="polite" aria-atomic="true">
+
+      <div className="h-1 bg-line print:hidden">
+        <div
+          className="h-full bg-accent motion-safe:transition-all"
+          style={{ width: `${((index + 1) / steps.length) * 100}%` }}
+        />
+      </div>
+
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className={`bg-panel  ${fullscreen ? 'flex-1 overflow-y-auto' : ''}`}
+      >
         {steps.map((step, i) => (
           <div key={i} className={i === index ? 'p-4' : 'hidden p-4 print:block'}>
             {render(step)}
@@ -430,6 +685,31 @@ function VisualSteps({ title, steps, render }: {
         ))}
       </div>
     </section>
+  );
+
+  return (
+    <>
+      {renderSurface(false)}
+      {isFullscreen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-solid/70 p-4 backdrop-blur-sm"
+            onClick={() => setIsFullscreen(false)}
+          >
+            <div
+              className="h-[88vh] w-[92vw] max-w-[1280px] overflow-hidden rounded-md shadow-pop"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {renderSurface(true)}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
 
@@ -471,21 +751,18 @@ const CalloutBlock: React.FC<{
       <details
         open={defaultOpen}
         data-callout-type={calloutType}
-        className={`obsidian-callout group my-4 overflow-hidden rounded-xl transition ${theme.cardClass}`}
+        className={`obsidian-callout group my-4 overflow-hidden transition ${
+          theme.isQuestionCard ? theme.cardClass : `${theme.cardClass}`
+        }`}
       >
         <summary
-          className={`flex cursor-pointer select-none items-start gap-2.5 px-4 py-3 text-[14.5px] font-semibold leading-snug transition ${theme.titleColor} ${
-            theme.summaryHoverClass ?? ''
-          }`}
+          className={`flex cursor-pointer select-none items-start gap-2 leading-snug transition ${
+            theme.isQuestionCard ? 'px-3.5 py-2.5' : 'py-1'
+          } ${theme.titleColor} ${theme.summaryHoverClass ?? ''}`}
         >
           <ChevronRight
-            className={`callout-chevron mt-0.5 h-4 w-4 shrink-0 transition-transform duration-150 ${
-              theme.isQuestionCard
-                ? 'text-[#94A3B8] group-hover:text-[#0284C7] dark:text-slate-500 dark:group-hover:text-sky-400'
-                : 'text-[#64748B] dark:text-slate-400'
-            }`}
+            className="callout-chevron mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3 transition-transform duration-150"
           />
-          <span className="mt-0.5">{theme.icon}</span>
           <span className="flex-1">
             <MarkdownRendererCore
               content={resolvedTitle}
@@ -495,16 +772,18 @@ const CalloutBlock: React.FC<{
               inline
             />
           </span>
-          <span className="ml-2 shrink-0 text-[11px] font-medium text-[#64748B] transition group-hover:text-[#0284C7] dark:text-slate-400 dark:group-hover:text-sky-400">
+          <span className="ml-2 shrink-0 text-[11px] font-normal text-ink-3 transition group-hover:text-ink">
             <span className="group-open:hidden">{theme.isQuestionCard ? '看解析' : '展开'}</span>
             <span className="hidden group-open:inline">收起</span>
           </span>
         </summary>
         {body && (
           <div
-            className={`border-t border-[#EDF1F5] px-4 py-3 text-[14.5px] dark:border-slate-800 ${
-              theme.isQuestionCard ? 'bg-[#FAFCFE]/70 dark:bg-[#0F172A]/45' : ''
-            }`}
+            className={`${
+              theme.isQuestionCard
+                ? 'border-t border-line px-3.5 py-2.5'
+                : 'pt-1.5'
+            } text-[14.5px] text-ink-2`}
           >
             <ObsidianMarkdown
               markdown={body}
@@ -524,24 +803,19 @@ const CalloutBlock: React.FC<{
   return (
     <div
       data-callout-type={calloutType}
-      className={`my-4 rounded-xl px-4 py-3 ${theme.cardClass}`}
+      className={`my-4 ${theme.cardClass}`}
     >
-      <div
-        className={`mb-1.5 flex items-center gap-2 text-[14.5px] font-semibold ${theme.titleColor}`}
-      >
-        {theme.icon}
-        <span>
-          <MarkdownRendererCore
-            content={resolvedTitle}
-            bookSlug={bookSlug}
-            isDark={isDark}
-            onWikilinkClick={onWikilinkClick}
-            inline
-          />
-        </span>
+      <div className={`mb-1 ${theme.titleColor}`}>
+        <MarkdownRendererCore
+          content={resolvedTitle}
+          bookSlug={bookSlug}
+          isDark={isDark}
+          onWikilinkClick={onWikilinkClick}
+          inline
+        />
       </div>
       {body && (
-        <div className="text-[14.5px] text-[#334155] dark:text-slate-300">
+        <div className="text-[14.5px] text-ink-2">
           <ObsidianMarkdown
             markdown={body}
             bookSlug={bookSlug}
@@ -635,17 +909,17 @@ export const ObsidianMarkdown: React.FC<ObsidianMarkdownProps> = React.memo(
 
         {lightbox && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-6 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-solid/75 p-6 backdrop-blur-sm"
             onClick={() => setLightbox(null)}
           >
             <div
-              className="relative max-h-[90vh] max-w-5xl overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-2xl dark:border-slate-800 dark:bg-[#131C2E]"
+              className="relative max-h-[90vh] max-w-5xl overflow-hidden rounded-md border border-line bg-panel p-4 shadow-pop"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setLightbox(null)}
-                className="absolute right-3 top-3 rounded-full bg-slate-900/75 p-1.5 text-white hover:bg-slate-900"
+                className="absolute right-3 top-3 rounded-full bg-solid/75 p-1.5 text-white hover:bg-solid"
                 aria-label="关闭大图"
               >
                 <X className="h-4 w-4" />
@@ -653,9 +927,9 @@ export const ObsidianMarkdown: React.FC<ObsidianMarkdownProps> = React.memo(
               <img
                 src={lightbox.src}
                 alt={lightbox.alt}
-                className="max-h-[80vh] w-auto rounded-lg object-contain"
+                className="max-h-[80vh] w-auto rounded object-contain"
               />
-              <p className="mt-2 text-center text-xs text-[#64748B] dark:text-slate-400">
+              <p className="mt-2 text-center text-xs text-ink-2">
                 {lightbox.alt}
               </p>
             </div>

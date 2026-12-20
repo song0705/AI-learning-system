@@ -2,30 +2,31 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRightToLine,
-  BookOpen,
-  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   FileCheck2,
   FileText,
+  GraduationCap,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
   PanelLeftOpen,
   PanelRightClose,
+  Pencil,
   Quote,
   RefreshCw,
   RotateCcw,
   Send,
-  Sparkles,
   Square,
   SquarePen,
   Target,
   Terminal,
   Undo2,
-  User,
   Wrench,
   X,
 } from 'lucide-react';
@@ -39,10 +40,15 @@ import type {
   ExtraContextRef,
   LiveCliTrace,
   ObsidianStatus,
+  ParsedLearnPlan,
+  PersistedQuestionAnswer,
   PublicConfig,
   StandaloneNoteItem,
   SubjectDirectory,
+  SubjectLearnerMemory,
+  TeachPhase,
   ThreadMeta,
+  ThreadMode,
 } from '../types';
 import {
   formatCliWithModel,
@@ -59,8 +65,18 @@ import {
   normalizeSourceKind,
   normalizeSubject,
 } from '../utils/taxonomy';
+import { SuggestionMenu } from './SuggestionMenu';
 import { ThreadHistory } from './ThreadHistory';
 import { ObsidianMarkdown } from './LazyMarkdown';
+import { LearnHarnessProvider } from './learnHarness/LearnHarnessContext';
+import { LearnPlanPopover } from './learnHarness/LearnPlanCard';
+import { LearnerMemoryPopover } from './learnHarness/LearnerMemoryPopover';
+import { SideChatDrawer } from './learnHarness/SideChatDrawer';
+import {
+  formatConceptStudyPrompt,
+  formatPlanNodeFocusMessage,
+  formatRetestPrompt,
+} from '../utils/learnHarness';
 
 export function getContextRefKey(ref: ExtraContextRef): string {
   if (ref.book_slug) {
@@ -72,6 +88,8 @@ export function getContextRefKey(ref: ExtraContextRef): string {
 interface ChatPaneProps {
   style?: React.CSSProperties;
   onCollapse?: () => void;
+  isMaximized?: boolean;
+  onToggleMaximize?: () => void;
   threads: ThreadMeta[];
   activeThreadId: string | null;
   runningIds: string[];
@@ -100,6 +118,27 @@ interface ChatPaneProps {
   selectedText: string;
   rollingBackSnapshotId: string | null;
   isDark: boolean;
+  threadMode: ThreadMode;
+  teachPhase?: TeachPhase;
+  learningPlan: ParsedLearnPlan | null;
+  subjectMemory?: SubjectLearnerMemory | null;
+  questionAnswers: Record<string, PersistedQuestionAnswer>;
+  onChangeThreadMode: (mode: ThreadMode) => void | Promise<void>;
+  onChangeTeachPhase?: (phase: TeachPhase) => void | Promise<void>;
+  onResolveReviewItem?: (itemId: string) => Promise<void>;
+  onDeleteMemoryConcept?: (conceptId: string) => Promise<void>;
+  onClearSubjectMemory?: () => Promise<void>;
+  onSubmitQuestionAnswer: (
+    questionKey: string,
+    answer: PersistedQuestionAnswer,
+    followupText?: string
+  ) => Promise<void> | void;
+  onPracticeAction: (
+    questionKey: string,
+    followupText: string,
+    concludeAnswer?: PersistedQuestionAnswer
+  ) => Promise<void> | void;
+  onFocusPlanNode: (node: { id: string; title: string }) => void;
   onSelectThread: (threadId: string) => void | Promise<void>;
   onCreateNewThread: () => void | Promise<void>;
   onDeleteThread: (threadId: string) => void | Promise<void>;
@@ -110,7 +149,10 @@ interface ChatPaneProps {
   onSelectCliModel: (cliId: string, modelId: string) => void | Promise<void>;
   onRefreshClis: () => Promise<void>;
   onClearSelectedText: () => void;
-  onSendMessage: (message: string, options?: { screenshots?: File[] }) => Promise<void>;
+  onSendMessage: (
+    message: string,
+    options?: { screenshots?: File[]; modeOverride?: ThreadMode }
+  ) => Promise<void>;
   recalling: boolean;
   onRecallMessage: (message: ChatMessage) => Promise<boolean>;
   onRetryMessage?: (errorMessageId: string) => Promise<void>;
@@ -166,6 +208,47 @@ const GENERAL_QUICK_PROMPTS = [
   '如何把分散课件整理成知识框架',
 ];
 
+const TEACH_QUICK_PROMPTS = [
+  '先摸底测测我对本节的掌握程度',
+  '按「摸底→路线图→预测→讲解→检验」带我学这节',
+  '帮我攻克一个最容易混淆的概念',
+];
+
+const PRACTICE_QUICK_PROMPTS = [
+  '出一道概念辨析题（R0–R5 渐进提示）',
+  '出一道需要手推步骤的综合变式题',
+  '针对我刚刚答错的地方出 1 道同构题',
+];
+
+const THREAD_MODE_OPTIONS: ReadonlyArray<{
+  id: ThreadMode;
+  label: string;
+  title: string;
+  activeClass: string;
+}> = [
+  {
+    id: 'chat',
+    label: '问答',
+    title: '自由问答模式：答疑、解释概念、生成/修改 Obsidian 笔记',
+    activeClass:
+      'bg-panel text-accent',
+  },
+  {
+    id: 'teach',
+    label: '教学',
+    title: '苏格拉底教学模式：先摸底、排路线图，再用「预测→讲解→检验」互动卡片带你学',
+    activeClass:
+      'bg-panel text-ok',
+  },
+  {
+    id: 'practice',
+    label: '刷题',
+    title: '渐进刷题模式：逐题出互动题卡，提供 R0–R5 最小提示阶梯并定位首个失误点',
+    activeClass:
+      'bg-panel text-ink-2',
+  },
+];
+
 const TerminalSkillCard: React.FC<{
   prompt: string;
   targetPath: string;
@@ -190,17 +273,17 @@ const TerminalSkillCard: React.FC<{
   };
 
   return (
-    <div className="mt-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-700/80 dark:bg-[#131C2E]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5EAF0] bg-[#F8FAFC] px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0D1525]">
+    <div className="mt-3 overflow-hidden rounded-md border border-line bg-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-[#BAE6FD]/80 bg-[#F0F9FF] text-[#0284C7] dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-400">
+          <span className="flex h-6 w-6 items-center justify-center rounded border border-line-strong/80 bg-selected text-accent">
             <Terminal className="h-3.5 w-3.5" />
           </span>
           <div className="flex items-baseline gap-2">
-            <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+            <span className="text-xs font-semibold text-ink">
               终端 Skill 协作指令卡
             </span>
-            <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+            <span className="text-[11px] text-ink-2">
               手动复制模式
             </span>
           </div>
@@ -209,22 +292,22 @@ const TerminalSkillCard: React.FC<{
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-[#0369A1] dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+          className="inline-flex items-center gap-1.5 rounded bg-solid px-2.5 py-1.5 text-[11.5px] font-semibold text-solid-fg transition hover:bg-solid-hover"
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
           <span>{copied ? '已复制指令' : '复制给终端 Agent'}</span>
         </button>
       </div>
 
-      <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words bg-white px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[#334155] dark:bg-[#0F172A]/70 dark:text-slate-200">
+      <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words bg-panel px-3.5 py-3 font-mono text-[12px] leading-relaxed text-ink-2">
         {prompt}
       </pre>
 
-      <div className="flex items-center gap-2 border-t border-[#EDF1F5] bg-[#F8FAFC] px-3.5 py-2 text-[11px] text-[#64748B] dark:border-slate-800 dark:bg-[#0D1525] dark:text-slate-400">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284C7] dark:bg-sky-400" />
+      <div className="flex items-center gap-2 border-t border-line bg-paper px-3.5 py-2 text-[11px] text-ink-2">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
         <span className="leading-snug">
           粘贴给 Antigravity / Claude Code / Codex / Cursor 执行；写入{' '}
-          <code className="font-mono font-medium text-[#334155] dark:text-slate-300">
+          <code className="font-mono font-medium text-ink-2">
             {targetPath}
           </code>{' '}
           后，中间 Canvas 自动热刷新。
@@ -237,16 +320,16 @@ const TerminalSkillCard: React.FC<{
 const ToolEventRow: React.FC<{ event: CliToolEvent }> = ({ event }) => {
   const isDone = event.status === 'done';
   return (
-    <div className="flex items-start gap-2 rounded-lg bg-white/90 px-2.5 py-1.5 text-[11.5px] dark:bg-[#0F172A]/70">
+    <div className="flex items-start gap-2 rounded bg-panel/90 px-2.5 py-1.5 text-[11.5px]">
       {isDone ? (
-        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-sky-400" />
+        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
       ) : (
-        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[#0284C7] dark:text-sky-400" />
+        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
       )}
-      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#475569] dark:bg-slate-800 dark:text-slate-300">
+      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-2">
         {event.tool}
       </span>
-      <span className="min-w-0 flex-1 break-words text-[#334155] dark:text-slate-200">
+      <span className="min-w-0 flex-1 break-words text-ink-2">
         {event.summary || '执行中...'}
       </span>
     </div>
@@ -262,14 +345,14 @@ const HistoricalTraceDisclosure: React.FC<{
   if (toolEvents.length === 0) return null;
 
   return (
-    <div className="mb-2.5 overflow-hidden rounded-xl border border-[#E5EAF0] bg-[#F8FAFC] dark:border-slate-800 dark:bg-[#11192B]">
+    <div className="mb-2.5 overflow-hidden rounded-md border border-line bg-paper">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] text-[#64748B] transition hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200"
+        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] text-ink-2 transition hover:text-ink"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Wrench className="h-3 w-3 text-[#0284C7] dark:text-sky-400" />
+          <Wrench className="h-3 w-3 text-accent" />
           <span className="font-medium">
             {cliLabel ? `${cliLabel} 执行轨迹` : 'CLI 执行轨迹'} · {toolEvents.length} 步
           </span>
@@ -281,7 +364,7 @@ const HistoricalTraceDisclosure: React.FC<{
         )}
       </button>
       {open && (
-        <div className="space-y-1 border-t border-[#EDF1F5] px-2.5 py-2 dark:border-slate-800">
+        <div className="space-y-1 border-t border-line px-2.5 py-2">
           {toolEvents.map((ev, idx) => (
             <ToolEventRow key={`${ev.tool}-${idx}`} event={ev} />
           ))}
@@ -294,6 +377,8 @@ const HistoricalTraceDisclosure: React.FC<{
 export const ChatPane: React.FC<ChatPaneProps> = ({
   style,
   onCollapse,
+  isMaximized = false,
+  onToggleMaximize,
   threads,
   activeThreadId,
   runningIds,
@@ -322,6 +407,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   selectedText,
   rollingBackSnapshotId,
   isDark,
+  threadMode,
+  teachPhase = 'probing',
+  learningPlan,
+  subjectMemory = null,
+  questionAnswers,
+  onChangeThreadMode,
+  onChangeTeachPhase,
+  onResolveReviewItem,
+  onDeleteMemoryConcept,
+  onClearSubjectMemory,
+  onSubmitQuestionAnswer,
+  onPracticeAction,
+  onFocusPlanNode,
   onSelectThread,
   onCreateNewThread,
   onDeleteThread,
@@ -349,6 +447,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const patchDraft = (patch: Partial<Draft>) => setDrafts(prev => ({
     ...prev, [draftKey]: { input, images, error, ...patch },
   }));
+  const prefillPlanNode = (node: { id: string; title: string }) => {
+    patchDraft({ input: formatPlanNodeFocusMessage(node) });
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  };
   const [previews, setPreviews] = useState<string[]>([]);
   useEffect(() => {
     const urls = (drafts[draftKey]?.images ?? []).map(file => URL.createObjectURL(file));
@@ -370,14 +472,30 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [traceExpanded, setTraceExpanded] = useState(true);
   const [cliDropdownOpen, setCliDropdownOpen] = useState(false);
+  const [planPopoverOpen, setPlanPopoverOpen] = useState(false);
+  const [memoryPopoverOpen, setMemoryPopoverOpen] = useState(false);
+  const [sideChatOpen, setSideChatOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyOverlay, setHistoryOverlay] = useState(true);
+  const [paneWidth, setPaneWidth] = useState(640);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [refPickerOpen, setRefPickerOpen] = useState(false);
   const [refTab, setRefTab] = useState<'source' | 'note'>('source');
   const [refFilter, setRefFilter] = useState('');
   const [customModelInput, setCustomModelInput] = useState('');
+  const [queuedFollowup, setQueuedFollowup] = useState<{
+    threadKey: string;
+    text: string;
+  } | null>(null);
+  const prevStreamingRef = useRef<{ isStreaming: boolean; threadKey: string; msgCount: number }>({
+    isStreaming,
+    threadKey: draftKey,
+    msgCount: messages.length,
+  });
 
   const cliDropdownRef = useRef<HTMLDivElement | null>(null);
+  const planPopoverRef = useRef<HTMLDivElement | null>(null);
+  const memoryPopoverRef = useRef<HTMLDivElement | null>(null);
   const paneRef = useRef<HTMLElement>(null);
   const historyButtonRef = useRef<HTMLButtonElement>(null);
   const chatBodyRef = useRef<HTMLDivElement>(null);
@@ -399,9 +517,104 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     if (isStreaming) {
       setTraceExpanded(true);
       setCliDropdownOpen(false);
+      setPlanPopoverOpen(false);
       setRefPickerOpen(false);
     }
   }, [isStreaming]);
+
+  // Elapsed wait timer before first streamed token arrives
+  useEffect(() => {
+    if (!isStreaming || streamingText) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStreaming, streamingText]);
+
+  // Global Cmd/Ctrl+K shortcut focus hook
+  useEffect(() => {
+    const focusInput = () => {
+      textareaRef.current?.focus();
+    };
+    window.addEventListener('study:focus-chat-input', focusInput);
+    return () => window.removeEventListener('study:focus-chat-input', focusInput);
+  }, []);
+
+  // Auto-dispatch queued follow-up once the current turn finishes cleanly on the same thread
+  useEffect(() => {
+    const prev = prevStreamingRef.current;
+    prevStreamingRef.current = { isStreaming, threadKey: draftKey, msgCount: messages.length };
+    if (!queuedFollowup) return;
+    if (queuedFollowup.threadKey !== draftKey) {
+      setQueuedFollowup(null);
+      return;
+    }
+    if (prev.isStreaming && !isStreaming && prev.threadKey === draftKey) {
+      const lastMsg = messages[messages.length - 1];
+      const finishedCleanly =
+        messages.length >= prev.msgCount &&
+        Boolean(lastMsg && lastMsg.role === 'assistant' && !lastMsg.error);
+      if (finishedCleanly) {
+        const textToSend = queuedFollowup.text;
+        setQueuedFollowup(null);
+        void onSendMessage(textToSend);
+      } else {
+        // Restore queued text into draft if turn errored or stopped
+        const textToRestore = queuedFollowup.text;
+        setQueuedFollowup(null);
+        setDrafts((d) => {
+          const cur = d[draftKey] ?? { input: '', images: [], error: '' };
+          return {
+            ...d,
+            [draftKey]: {
+              ...cur,
+              input: cur.input.trim() ? `${textToRestore}\n\n${cur.input}` : textToRestore,
+            },
+          };
+        });
+      }
+    }
+  }, [isStreaming, draftKey, messages, queuedFollowup, onSendMessage]);
+
+  useEffect(() => {
+    if (!planPopoverOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (planPopoverRef.current && !planPopoverRef.current.contains(e.target as Node)) {
+        setPlanPopoverOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlanPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [planPopoverOpen]);
+
+  useEffect(() => {
+    if (!memoryPopoverOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (memoryPopoverRef.current && !memoryPopoverRef.current.contains(e.target as Node)) {
+        setMemoryPopoverOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMemoryPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [memoryPopoverOpen]);
 
   useEffect(() => {
     if (!refPickerOpen) {
@@ -439,8 +652,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
+      const w = entry.contentRect.width;
+      setPaneWidth(w);
       // Leave at least 400px for messages beside the 240px sidebar.
-      setHistoryOverlay(entry.contentRect.width < 640);
+      setHistoryOverlay(w < 640);
     });
     observer.observe(paneRef.current!);
     return () => observer.disconnect();
@@ -524,6 +739,16 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     return (
       selectableClis.find((d) => d.id === selectedCli) ??
       clis.find((d) => d.id === selectedCli) ??
+      (selectedCli && selectedCli !== 'manual' && clis.length === 0
+        ? {
+            id: selectedCli,
+            name: getPillCliLabelById(selectedCli, selectedCli),
+            command: selectedCli,
+            installed: true,
+            supports_resume: false,
+            description: '正在检测本地 CLI…',
+          }
+        : null) ??
       selectableClis[0] ??
       null
     );
@@ -799,6 +1024,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const hasExtraRefs = displayedExtraRefs.length > 0;
 
   const quickPrompts = useMemo(() => {
+    if (threadMode === 'teach') {
+      return TEACH_QUICK_PROMPTS;
+    }
+    if (threadMode === 'practice') {
+      return PRACTICE_QUICK_PROMPTS;
+    }
     if (hasAttachedChapter) {
       const base = sourceKind === 'slides' ? SLIDES_QUICK_PROMPTS : TEXTBOOK_QUICK_PROMPTS;
       if (hasExtraRefs) {
@@ -818,7 +1049,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       return SUBJECT_QUICK_PROMPTS;
     }
     return GENERAL_QUICK_PROMPTS;
-  }, [hasAttachedChapter, hasAttachedStandalone, hasCourseScope, hasExtraRefs, sourceKind]);
+  }, [threadMode, hasAttachedChapter, hasAttachedStandalone, hasCourseScope, hasExtraRefs, sourceKind]);
+
+  const planCounts = useMemo(() => {
+    if (!learningPlan?.nodes?.length) return null;
+    const total = learningPlan.nodes.length;
+    const done = learningPlan.nodes.filter((n) => n.status === 'done').length;
+    return { done, total };
+  }, [learningPlan]);
 
   const obsidianConnected = Boolean(
     obsidianStatus
@@ -864,12 +1102,49 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     });
   };
 
-  const handleSubmit = async (customText?: string) => {
+  const handleSubmit = async (customText?: string, modeOverride?: ThreadMode) => {
     const attachments = customText ? [] : images;
     const text = (customText ?? input).trim() || (attachments.length ? '请分析这次附上的截图。' : '');
-    if (!text || recalling || isLoadingThread || isStreaming || detectingClis || (!customText && manualImages)) return;
+    if (!text || recalling || isLoadingThread || detectingClis || (!customText && manualImages)) return;
+    if (isStreaming) {
+      // Queue follow-up message to send automatically when current turn finishes cleanly
+      if (!attachments.length && !modeOverride) {
+        setQueuedFollowup((prev) => ({
+          threadKey: draftKey,
+          text: prev && prev.threadKey === draftKey ? `${prev.text}\n${text}` : text,
+        }));
+        if (!customText) patchDraft({ input: '', error: '' });
+      }
+      return;
+    }
     if (!customText) patchDraft({ input: '', images: [], error: '' });
-    await onSendMessage(text, { screenshots: attachments });
+    await onSendMessage(text, { screenshots: attachments, modeOverride });
+  };
+
+  const handleQuoteSelection = () => {
+    if (!selectedText.trim()) return;
+    const quoted = selectedText
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join('\n');
+    patchDraft({
+      input: input.trim() ? `${quoted}\n\n${input}` : `${quoted}\n\n`,
+      error: '',
+    });
+    onClearSelectedText();
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  const handleSocraticSelection = async () => {
+    if (!selectedText.trim() || isStreaming) return;
+    if (threadMode !== 'teach') {
+      await onChangeThreadMode('teach');
+    }
+    await handleSubmit(
+      '我想用苏格拉底教学方式真正掌握选中片段。请先发 1 张摸底题卡（probe），不要直接剧透讲解，等我作答后按「路线图→预测→讲解→检验」一步步带我学。',
+      'teach'
+    );
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -879,13 +1154,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     }
   };
 
-  const isManualMode = activeDriver?.id === 'manual';
   const livePrecisionLabel = formatPrecisionContextLabel(liveTrace?.contextPack);
 
+  const isNarrowPane = paneWidth < 430;
   const composerPlaceholder = detectingClis
     ? '正在检测 AI 工具，可先输入问题…'
+    : isStreaming
+    ? '当前正在回复，继续输入并按 Enter 可排队下一条追问…'
     : selectedText
     ? '说说你卡在哪一步，或直接写下你的理解…'
+    : threadMode === 'teach'
+    ? `告诉 ${activeCliCompactName} 你想学什么，先摸底再按路线图互动讲解…`
+    : threadMode === 'practice'
+    ? `指定要练习的考点或题型，逐题刷题并提供 R0–R5 渐进提示…`
     : hasAttachedChapter
     ? `向 ${activeCliCompactName} 提问或生成复习笔记…`
     : hasExtraRefs
@@ -898,12 +1179,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     <section
       ref={paneRef}
       style={style}
-      className="relative flex h-full min-w-[320px] flex-1 overflow-hidden bg-white dark:bg-[#0F172A]"
+      className="relative flex h-full min-w-[320px] flex-1 overflow-hidden bg-panel"
     >
       {historyOpen && (
         <ThreadHistory
           threads={threads}
           activeThreadId={activeThreadId}
+          currentSubject={selectedSubject || book?.subject || null}
           runningIds={runningIds}
           overlay={historyOverlay}
           onClose={() => setHistoryOpen(false)}
@@ -913,8 +1195,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         />
       )}
       <div ref={chatBodyRef} className="relative flex min-w-0 flex-1 flex-col">
-      <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E5EAF0] bg-white px-3 dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+      <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3">
+        <div className="flex min-w-[60px] flex-1 items-center gap-1 overflow-hidden">
           <button
             ref={historyButtonRef}
             type="button"
@@ -928,9 +1210,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             aria-controls={historyOpen ? 'thread-history' : undefined}
             aria-label={historyOpen ? '隐藏对话历史' : '展开对话历史'}
             title={historyOpen ? '隐藏对话历史' : '展开对话历史'}
-            className="flex min-w-7 items-center gap-2 rounded-lg p-1.5 text-[13px] font-semibold text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+            className="flex min-w-0 items-center gap-2 rounded p-1.5 text-[13px] font-semibold text-ink hover:bg-muted"
           >
-            <PanelLeftOpen className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+            <PanelLeftOpen className="h-4 w-4 shrink-0 text-ink-2" />
             <span className="truncate" title={activeThreadTitle}>{activeThreadTitle}</span>
           </button>
           <button
@@ -939,15 +1221,118 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             data-testid="new-thread-btn"
             title="新建对话"
             aria-label="新建对话"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition hover:bg-slate-100 hover:text-[#0284C7] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-ink-2 transition hover:bg-muted hover:text-accent"
           >
             <SquarePen className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 shrink items-center gap-1">
+          {planCounts && learningPlan && (
+            <div ref={planPopoverRef} className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setCliDropdownOpen(false);
+                  setRefPickerOpen(false);
+                  setMemoryPopoverOpen(false);
+                  setPlanPopoverOpen((v) => !v);
+                }}
+                data-testid="learn-plan-toggle"
+                aria-haspopup="dialog"
+                aria-expanded={planPopoverOpen}
+                title={`当前学习路线图：已完成 ${planCounts.done}/${planCounts.total} 节点`}
+                className={`inline-flex h-7 items-center gap-1 rounded px-2 text-[12px] font-medium transition ${
+                  planPopoverOpen
+                    ? 'bg-muted text-ink'
+                    : 'text-ink-2 hover:bg-muted hover:text-ink'
+                }`}
+              >
+                {!isNarrowPane && <span className="whitespace-nowrap">路线图</span>}
+                <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                  {planCounts.done}/{planCounts.total}
+                </span>
+              </button>
+              {planPopoverOpen && (
+                <LearnPlanPopover
+                  plan={learningPlan}
+                  isDark={isDark}
+                  onClose={() => setPlanPopoverOpen(false)}
+                  onFocusNode={onFocusPlanNode}
+                  onFillComposer={prefillPlanNode}
+                  sendDisabled={isStreaming || detectingClis || isLoadingThread}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Cross-Session Learner Memory & Spaced Review Popover */}
+          <div ref={memoryPopoverRef} className="shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCliDropdownOpen(false);
+                setRefPickerOpen(false);
+                setPlanPopoverOpen(false);
+                setMemoryPopoverOpen((v) => !v);
+              }}
+              data-testid="learner-memory-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={memoryPopoverOpen}
+              title={`跨会话学习画像：已稳固 ${subjectMemory?.stats.mastered_count ?? 0}，待复测错题 ${subjectMemory?.stats.pending_reviews_count ?? 0}`}
+              className={`inline-flex h-7 items-center gap-1 rounded px-2 text-[12px] font-medium transition ${
+                memoryPopoverOpen
+                  ? 'bg-muted text-ink'
+                  : 'text-ink-2 hover:bg-muted hover:text-ink'
+              }`}
+            >
+              <span className="whitespace-nowrap">
+                {(subjectMemory?.stats.pending_reviews_count ?? 0) > 0 ? '错题' : '画像'}
+              </span>
+              {(subjectMemory?.stats.pending_reviews_count ?? 0) > 0 ? (
+                <span className="font-mono text-[11px] tabular-nums text-warn">
+                  {subjectMemory?.stats.pending_reviews_count}
+                </span>
+              ) : (subjectMemory?.stats.total_concepts ?? 0) > 0 ? (
+                <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                  {subjectMemory?.stats.mastered_count ?? 0}/{subjectMemory?.stats.total_concepts ?? 0}
+                </span>
+              ) : null}
+            </button>
+            {memoryPopoverOpen && (
+              <LearnerMemoryPopover
+                memory={subjectMemory}
+                subjectLabel={effectiveSubject || '通用对话'}
+                onClose={() => setMemoryPopoverOpen(false)}
+                onResolveReview={async (id) => {
+                  await onResolveReviewItem?.(id);
+                }}
+                onDeleteConcept={async (id) => {
+                  await onDeleteMemoryConcept?.(id);
+                }}
+                onClearMemory={async () => {
+                  await onClearSubjectMemory?.();
+                }}
+                onRetestReview={(concept, errorType) => {
+                  if (threadMode !== 'practice') {
+                    void onChangeThreadMode('practice');
+                  }
+                  patchDraft({ input: formatRetestPrompt(concept, errorType) });
+                  requestAnimationFrame(() => textareaRef.current?.focus());
+                }}
+                onStudyConcept={(concept) => {
+                  if (threadMode !== 'teach') {
+                    void onChangeThreadMode('teach');
+                  }
+                  patchDraft({ input: formatConceptStudyPrompt(concept) });
+                  requestAnimationFrame(() => textareaRef.current?.focus());
+                }}
+              />
+            )}
+          </div>
+
           {/* Unified CLI · Model Pill & Picker Popover */}
-          <div ref={cliDropdownRef}>
+          <div ref={cliDropdownRef} className="min-w-0 shrink">
             <button
               type="button"
               disabled={isStreaming}
@@ -959,46 +1344,40 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               aria-expanded={cliDropdownOpen}
               aria-label="切换 CLI 引擎与模型"
               title={pillTooltip}
-              className={`inline-flex max-w-[184px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`inline-flex h-7 max-w-full items-center gap-1 overflow-hidden rounded px-1.5 text-[12px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
                 cliDropdownOpen
-                  ? 'border-[#0284C7] bg-[#EBF5FF] text-[#0369A1] dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-300'
-                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] dark:border-slate-700/80 dark:bg-[#131C2E] dark:text-slate-200 dark:hover:border-sky-800 dark:hover:text-sky-300'
+                  ? 'bg-muted text-ink'
+                  : 'text-ink-2 hover:bg-muted hover:text-ink'
               }`}
             >
-              {activeDriver?.id !== 'manual' && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284C7] dark:bg-sky-400" />
-              )}
-              <span className="shrink-0">{activeCliPillName}</span>
+              <span className="shrink-0 truncate max-w-[100px]">{activeCliPillName}</span>
               {activeModelPillLabel && (
                 <>
-                  <span className="shrink-0 opacity-45">·</span>
+                  <span className="shrink-0 text-ink-3">—</span>
                   <span
-                    className={`max-w-[92px] truncate font-normal ${
-                      cliDropdownOpen
-                        ? 'text-[#0369A1] dark:text-sky-300'
-                        : 'text-[#475569] dark:text-slate-300'
-                    }`}
+                    data-testid="cli-model-label"
+                    className="min-w-0 truncate text-ink-2"
                   >
                     {activeModelPillLabel}
                   </span>
                 </>
               )}
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
+              <ChevronDown className="h-3 w-3 shrink-0 text-ink-3" />
             </button>
 
             {cliDropdownOpen && (
               <div
                 role="dialog"
                 aria-label="CLI 与模型选择面板"
-                className="absolute right-3 top-full z-40 mt-1.5 w-[292px] max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border border-[#DCE4EE] bg-white shadow-lg dark:border-slate-700 dark:bg-[#11192B]"
+                className="absolute right-3 top-full z-40 mt-1.5 w-[292px] max-w-[calc(100%-1.5rem)] overflow-hidden rounded-md border border-line bg-panel shadow-pop"
               >
                 {/* Top Section: CLI 引擎 */}
                 <div className="px-2 pt-2 pb-1.5">
                   <div className="flex items-center justify-between px-2 pb-1.5">
-                    <span className="text-[11px] font-semibold tracking-wide text-[#64748B] dark:text-slate-400">
+                    <span className="text-[11px] font-semibold tracking-wide text-ink-2">
                       CLI 引擎
                     </span>
-                    <span className="text-[10.5px] text-[#94A3B8] dark:text-slate-500">
+                    <span className="text-[10.5px] text-ink-3">
                       {selectableClis.filter((c) => c.installed && c.id !== 'manual').length} 个已就绪
                     </span>
                   </div>
@@ -1030,28 +1409,28 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                               setCliDropdownOpen(false);
                             }
                           }}
-                          className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                          className={`flex w-full items-start gap-2 rounded px-2 py-1.5 text-left transition ${
                             active
-                              ? 'bg-[#F0F9FF] text-[#0369A1] dark:bg-sky-950/50 dark:text-sky-300'
-                              : 'text-[#334155] hover:bg-[#F8FAFC] dark:text-slate-200 dark:hover:bg-slate-800/70'
+                              ? 'bg-selected text-accent'
+                              : 'text-ink-2 hover:bg-paper'
                           }`}
                         >
                           <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                             {active && (
-                              <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
+                              <Check className="h-3.5 w-3.5 text-accent" />
                             )}
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1.5">
                               <span className="truncate text-xs font-medium">{menuLabel}</span>
                               {driver.id !== 'manual' && driver.installed && (
-                                <span className="shrink-0 text-[10px] text-[#64748B] dark:text-slate-400">
+                                <span className="shrink-0 text-[10px] text-ink-2">
                                   已就绪
                                 </span>
                               )}
                             </div>
                             {subtitle && (
-                              <div className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
+                              <div className="mt-0.5 truncate text-[10.5px] text-ink-2">
                                 {subtitle}
                               </div>
                             )}
@@ -1064,13 +1443,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
                 {/* Bottom Section: 当前 CLI 模型 */}
                 {activeDriver && activeModelInfo.supportsModelSelect && (
-                  <div className="border-t border-[#EDF1F5] dark:border-slate-800">
+                  <div className="border-t border-line">
                     <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1.5">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="text-[11px] font-semibold tracking-wide text-[#64748B] dark:text-slate-400">
+                        <span className="text-[11px] font-semibold tracking-wide text-ink-2">
                           模型选择
                         </span>
-                        <span className="truncate text-[10.5px] text-[#94A3B8] dark:text-slate-500">
+                        <span className="truncate text-[10.5px] text-ink-3">
                           · {activeCliPillName}
                         </span>
                       </div>
@@ -1080,11 +1459,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         onClick={() => void onRefreshClis()}
                         title="刷新可用模型列表"
                         aria-label="刷新模型列表"
-                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0284C7] disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-ink-2 transition hover:bg-muted hover:text-accent disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${
-                            isRefreshingClis ? 'animate-spin text-[#0284C7] dark:text-sky-400' : ''
+                            isRefreshingClis ? 'animate-spin text-accent' : ''
                           }`}
                         />
                         <span>刷新</span>
@@ -1099,20 +1478,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           void onSelectCliModel(activeDriver.id, '');
                           setCliDropdownOpen(false);
                         }}
-                        className={`mb-1 flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                        className={`mb-1 flex w-full items-start gap-2 rounded px-2 py-1.5 text-left transition ${
                           !activeModelInfo.isOverride
-                            ? 'bg-[#F0F9FF] text-[#0369A1] dark:bg-sky-950/50 dark:text-sky-300'
-                            : 'text-[#334155] hover:bg-[#F8FAFC] dark:text-slate-200 dark:hover:bg-slate-800/70'
+                            ? 'bg-selected text-accent'
+                            : 'text-ink-2 hover:bg-paper'
                         }`}
                       >
                         <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                           {!activeModelInfo.isOverride && (
-                            <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
+                            <Check className="h-3.5 w-3.5 text-accent" />
                           )}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-medium">跟随 CLI 本机默认</div>
-                          <div className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
+                          <div className="mt-0.5 truncate text-[10.5px] text-ink-2">
                             {activeModelInfo.defaultFullLabel}
                           </div>
                         </div>
@@ -1122,7 +1501,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       <div
                         role="listbox"
                         aria-label="可用模型列表"
-                        className="max-h-48 space-y-0.5 overflow-y-auto border-t border-[#F1F5F9] pt-1 dark:border-slate-800/80"
+                        className="max-h-48 space-y-0.5 overflow-y-auto border-t border-line pt-1"
                       >
                         {hasCustomOverrideNotInList && (
                           <button
@@ -1133,17 +1512,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                               void onSelectCliModel(activeDriver.id, activeModelInfo.overrideId);
                               setCliDropdownOpen(false);
                             }}
-                            className="flex w-full items-start gap-2 rounded-lg bg-[#F0F9FF] px-2 py-1.5 text-left text-[#0369A1] transition dark:bg-sky-950/50 dark:text-sky-300"
+                            className="flex w-full items-start gap-2 rounded bg-selected px-2 py-1.5 text-left text-accent transition"
                           >
                             <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                              <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
+                              <Check className="h-3.5 w-3.5 text-accent" />
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-1.5">
                                 <span className="truncate font-mono text-[11.5px] font-medium">
                                   {activeModelInfo.overrideId}
                                 </span>
-                                <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-[#0369A1] dark:bg-sky-950/70 dark:text-sky-300">
+                                <span className="shrink-0 rounded bg-panel/80 px-1.5 py-0.5 text-[10px] text-accent">
                                   自定义
                                 </span>
                               </div>
@@ -1170,15 +1549,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                   void onSelectCliModel(activeDriver.id, opt.id);
                                   setCliDropdownOpen(false);
                                 }}
-                                className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                                className={`flex w-full items-start gap-2 rounded px-2 py-1.5 text-left transition ${
                                   isSelected
-                                    ? 'bg-[#F0F9FF] text-[#0369A1] dark:bg-sky-950/50 dark:text-sky-300'
-                                    : 'text-[#334155] hover:bg-[#F8FAFC] dark:text-slate-200 dark:hover:bg-slate-800/70'
+                                    ? 'bg-selected text-accent'
+                                    : 'text-ink-2 hover:bg-paper'
                                 }`}
                               >
                                 <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                                   {isSelected && (
-                                    <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
+                                    <Check className="h-3.5 w-3.5 text-accent" />
                                   )}
                                 </span>
                                 <div className="min-w-0 flex-1">
@@ -1187,13 +1566,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                       {opt.label}
                                     </span>
                                     {isLocalDefault && (
-                                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
+                                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9.5px] font-medium text-ink-2">
                                         本机默认
                                       </span>
                                     )}
                                   </div>
                                   {showSubId && (
-                                    <div className="truncate font-mono text-[10px] text-[#94A3B8] dark:text-slate-500">
+                                    <div className="truncate font-mono text-[10px] text-ink-3">
                                       {opt.id}
                                     </div>
                                   )}
@@ -1203,7 +1582,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           })
                         ) : (
                           !hasCustomOverrideNotInList && (
-                            <div className="px-2 py-2 text-center text-[11px] text-[#94A3B8] dark:text-slate-500">
+                            <div className="px-2 py-2 text-center text-[11px] text-ink-3">
                               暂未扫描到可用模型，点击刷新或下方手动输入
                             </div>
                           )
@@ -1212,7 +1591,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     </div>
 
                     {/* Single-Line Custom Model ID Input */}
-                    <div className="border-t border-[#EDF1F5] bg-[#FAFBFD] px-2.5 py-2 dark:border-slate-800 dark:bg-[#0D1525]">
+                    <div className="border-t border-line bg-paper px-2.5 py-2">
                       <div className="flex items-center gap-1.5">
                         <input
                           type="text"
@@ -1226,13 +1605,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           }}
                           placeholder="输入模型名回车切换"
                           aria-label="自定义模型 ID"
-                          className="min-w-0 flex-1 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1 font-mono text-[11px] text-[#0F172A] placeholder:font-sans placeholder:text-[#94A3B8] transition focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#0284C7]/12 dark:border-slate-700/80 dark:bg-[#11192B] dark:text-slate-100 dark:focus:border-sky-400"
+                          className="min-w-0 flex-1 rounded border border-line bg-panel px-2.5 py-1 font-mono text-[11px] text-ink placeholder:font-sans placeholder:text-ink-3 transition focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/12"
                         />
                         <button
                           type="button"
                           disabled={!customModelInput.trim()}
                           onClick={handleApplyCustomModel}
-                          className="shrink-0 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-1 text-[11px] font-medium text-[#0369A1] transition hover:bg-[#E0F2FE] disabled:cursor-not-allowed disabled:opacity-45 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                          className="shrink-0 rounded border border-line-strong bg-selected px-2 py-1 text-[11px] font-medium text-accent transition hover:bg-selected disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           切换
                         </button>
@@ -1244,14 +1623,40 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             )}
           </div>
 
+          {onToggleMaximize && (
+            <button
+              type="button"
+              onClick={onToggleMaximize}
+              data-testid="maximize-chat-pane"
+              aria-pressed={isMaximized}
+              title={
+                isMaximized
+                  ? '还原布局 (Cmd/Ctrl + Shift + M)'
+                  : '最大化 AI 对话（隐藏画布） (Cmd/Ctrl + Shift + M)'
+              }
+              aria-label={isMaximized ? '还原布局' : '最大化 AI 对话'}
+              className={`rounded p-1.5 transition ${
+                isMaximized
+                  ? 'bg-selected text-accent hover:bg-selected'
+                  : 'text-ink-2 hover:bg-line/60 hover:text-ink'
+              }`}
+            >
+              {isMaximized ? (
+                <Minimize2 className="h-4 w-4" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
+            </button>
+          )}
+
           {onCollapse && (
             <button
               type="button"
               onClick={onCollapse}
               data-testid="collapse-chat-pane"
-              title="收起 AI 对话栏"
+              title="收起 AI 对话栏 (Cmd/Ctrl + J)"
               aria-label="收起 AI 对话栏"
-              className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded p-1.5 text-ink-2 transition hover:bg-line/60 hover:text-ink"
             >
               <PanelRightClose className="h-4 w-4" />
             </button>
@@ -1259,61 +1664,112 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       </header>
 
+      {/* Quiet Underline Mode Switcher (问答 | 教学 | 刷题) + Teach Phase Gate */}
+      <div
+        data-testid="thread-mode-bar"
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-paper px-3.5"
+      >
+        <div
+          role="tablist"
+          aria-label="学习对话模式"
+          className="inline-flex shrink-0 items-stretch gap-4 whitespace-nowrap"
+        >
+          {THREAD_MODE_OPTIONS.map((opt) => {
+            const active = threadMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`thread-mode-${opt.id}`}
+                disabled={isStreaming}
+                title={opt.title}
+                onClick={() => {
+                  if (!active) void onChangeThreadMode(opt.id);
+                }}
+                className={`-mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b-[1.5px] py-2 text-[12px] transition disabled:opacity-50 ${
+                  active
+                    ? 'border-accent font-semibold text-ink'
+                    : 'border-transparent font-medium text-ink-3 hover:text-ink-2'
+                }`}
+              >
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {threadMode === 'teach' && onChangeTeachPhase && (
+          <div className="flex shrink-0 items-center gap-2 text-[11px]">
+            <span
+              data-testid="teach-phase-label"
+              className={teachPhase === 'probing' ? 'text-warn' : 'text-ok'}
+            >
+              {teachPhase === 'probing' ? '阶段：摸底定位' : '阶段：单步讲授'}
+            </span>
+            <button
+              type="button"
+              disabled={isStreaming}
+              data-testid="teach-phase-toggle"
+              onClick={() =>
+                void onChangeTeachPhase(
+                  teachPhase === 'probing' ? 'teaching' : 'probing'
+                )
+              }
+              className="text-ink-3 transition hover:text-accent disabled:opacity-45"
+            >
+              {teachPhase === 'probing' ? '跳过摸底' : '重新摸底'}
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Message Feed / Always-Ready Welcome State */}
-      <div className="flex-1 overflow-y-auto px-4 py-5">
+      <div className="flex-1 overflow-y-auto bg-paper px-5 py-5">
         {isLoadingThread && messages.length === 0 && !isStreaming ? (
-          <div className="flex h-full items-center justify-center text-xs text-[#64748B] dark:text-slate-400">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#0284C7] dark:text-sky-400" />
-            <span>正在加载对话记录…</span>
+          <div className="flex h-full items-center justify-center text-xs text-ink-3">
+            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin text-ink-3" />
+            <span>正在加载对话…</span>
           </div>
         ) : messages.length === 0 && !isStreaming ? (
-          <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center py-6 text-center">
-            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-[#BAE6FD]/80 bg-[#F0F9FF] text-[#0284C7] dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-400">
-              <Sparkles className="h-5 w-5" />
-            </div>
-
-            <h2 className="text-[17px] font-semibold tracking-tight text-[#0F172A] dark:text-slate-100">
-              {hasAttachedChapter && book && chapter
-                ? sourceKind === 'slides'
-                  ? `准备好融合课件《${book.title}》了吗？`
-                  : `准备好精读《${chapter.title}》了吗？`
+          <div className="mx-auto flex h-full max-w-md flex-col justify-center py-6">
+            <h2 className="text-[16px] font-semibold tracking-tight text-ink">
+              {threadMode === 'teach'
+                ? '苏格拉底教学'
+                : threadMode === 'practice'
+                ? '刷题训练'
+                : hasAttachedChapter && book && chapter
+                ? book.title
                 : hasAttachedStandalone && activeStandaloneNote
-                ? `已关联笔记《${activeStandaloneNote.filename.replace(/\.md$/i, '')}》`
-                : hasExtraRefs
-                ? `已引用 ${displayedExtraRefs.length} 份资料，随时开始提问`
+                ? activeStandaloneNote.filename.replace(/\.md$/i, '')
                 : hasCourseScope
-                ? `关于「${effectiveSubject}」，想聊点什么？`
-                : '随时开始自由学习对话'}
+                ? effectiveSubject
+                : '新建对话'}
             </h2>
 
-            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
-              {hasCourseScope && !hasAttachedChapter && !hasAttachedStandalone
-                ? `AI 可在「${effectiveSubject}」课程下自由翻阅全部课件与笔记，切换左侧文件不会打断当前对话`
-                : '切换左侧文件不会打断当前对话，随时可跨资料提问或新建对话'}
-              {detectingClis
-                ? '。正在检测可用的 AI 工具…'
-                : isManualMode
-                ? '；当前为手动复制模式，将生成终端 Skill 任务卡。'
-                : `；当前引擎 ${activeCliWithModel || activeCliCompactName}。`}
-            </p>
+            {detectingClis && (
+              <p className="mt-1 text-xs text-ink-3">正在检测本地 CLI…</p>
+            )}
 
-            {/* Adaptive Quick-Action Prompt Chips */}
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
-              {!selectedText && quickPrompts.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  onClick={() => void handleSubmit(prompt)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#334155] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] dark:border-slate-700/80 dark:bg-[#131C2E] dark:text-slate-200 dark:hover:border-sky-800 dark:hover:bg-sky-950/40 dark:hover:text-sky-300"
-                >
-                  <Sparkles className="h-3 w-3 text-[#0284C7] dark:text-sky-400" />
-                  {prompt}
-                </button>
-              ))}
-            </div>
+            {/* Quiet Plain-Text Quick Prompts */}
+            {!selectedText && quickPrompts.length > 0 && (
+              <div className="mt-4 flex flex-col divide-y divide-line border-y border-line">
+                {quickPrompts.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => void handleSubmit(prompt)}
+                    className="w-full rounded px-2 py-2 text-left text-[13px] text-ink-2 transition hover:bg-muted hover:text-ink"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
-          <div className="mx-auto max-w-2xl space-y-5">
+          <div className={`mx-auto ${isMaximized ? 'max-w-3xl' : 'max-w-2xl'} space-y-5`}>
             {messages.map((msg, msgIndex) => {
               const isUser = msg.role === 'user';
               const msgPrecisionLabel = !isUser
@@ -1340,35 +1796,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 Boolean(onRetryMessage) &&
                 hasPrecedingUser;
               return (
-                <div
-                  key={msg.id}
-                  className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
-                >
-                  {!isUser && (
-                    <div
-                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${
-                        hasError && !hasContent
-                          ? 'border-[#EED3D3] bg-[#FFF8F8] text-[#B85D65] dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300'
-                          : 'border-[#BAE6FD]/80 bg-[#F0F9FF] text-[#0284C7] dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-400'
-                      }`}
-                    >
-                      <Bot className="h-4 w-4" />
-                    </div>
-                  )}
-
+                <div key={msg.id} className="group">
                   <div
                     className={`min-w-0 ${
                       isUser
-                        ? 'max-w-[85%] rounded-2xl rounded-tr-sm border border-[#E8EEF4] bg-[#F4F7FA] px-4 py-2.5 text-slate-800 dark:border-slate-800 dark:bg-[#162235] dark:text-slate-100'
-                        : 'flex-1 text-[#1E293B] dark:text-slate-100'
+                        ? 'rounded-r border-l-2 border-line-strong bg-muted px-3 py-2 text-[13px] text-ink'
+                        : 'border-l border-line pl-4 text-ink'
                     }`}
                   >
                     {isUser && !!msg.screenshot_count && (
-                      <div className="mb-1 text-xs text-slate-500">临时截图 × {msg.screenshot_count}</div>
+                      <div className="mb-1 text-xs text-ink-3">临时截图 × {msg.screenshot_count}</div>
                     )}
                     {isUser && msg.selected_text && (
-                      <div className="mb-2 flex items-start gap-1.5 rounded-lg border-l-2 border-[#0284C7] bg-white/90 px-2.5 py-1.5 text-[11.5px] text-[#475569] dark:border-sky-400 dark:bg-[#0F172A]/70 dark:text-slate-300">
-                        <Quote className="mt-0.5 h-3 w-3 shrink-0 text-[#0284C7] dark:text-sky-400" />
+                      <div className="mb-2 flex items-start gap-1.5 border-l border-accent pl-2.5 py-0.5 text-[11.5px] text-ink-2">
+                        <Quote className="mt-0.5 h-3 w-3 shrink-0 text-ink-3" />
                         <span className="line-clamp-3 whitespace-pre-wrap">
                           {msg.selected_text}
                         </span>
@@ -1377,12 +1818,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
                     {isUser ? (
                       <>
-                        <div className="whitespace-pre-wrap text-[14px] leading-relaxed">{msg.content}</div>
+                        <div className="whitespace-pre-wrap text-[13px] leading-relaxed">{msg.content}</div>
                         <div className="mt-1 flex justify-end">
                           <button type="button" disabled={recalling || isLoadingThread}
                             onClick={() => void handleRecall(msg)}
                             title="撤回这条消息及后续问答，原文放回输入框"
-                            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-slate-200 hover:text-sky-700 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-sky-300">
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-3 opacity-0 transition hover:bg-selected hover:text-ink focus:opacity-100 group-hover:opacity-100 disabled:opacity-40">
                             <Undo2 className="h-3 w-3" />撤回
                           </button>
                         </div>
@@ -1390,8 +1831,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     ) : (
                       <>
                         {msgPrecisionLabel && (
-                          <div className="mb-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#BAE6FD]/80 bg-[#F0F9FF] px-2.5 py-0.5 text-[11px] font-medium text-[#0369A1] dark:border-sky-800/60 dark:bg-sky-950/45 dark:text-sky-300">
-                            <Target className="h-3 w-3 shrink-0 text-[#0284C7] dark:text-sky-400" />
+                          <div className="mb-2 inline-flex max-w-full items-center gap-1.5 text-[11px] text-ink-3">
+                            <Target className="h-3 w-3 shrink-0 text-ink-3" />
                             <span className="truncate">{msgPrecisionLabel}</span>
                           </div>
                         )}
@@ -1404,23 +1845,35 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         )}
 
                         {hasContent ? (
-                          <ObsidianMarkdown
-                            markdown={msg.content}
-                            bookSlug={book?.slug}
-                            isDark={isDark}
-                            onWikilinkClick={onWikilinkClick}
-                            showFrontmatter={false}
-                            compact
-                          />
+                          <LearnHarnessProvider
+                            value={{
+                              messageId: msg.id,
+                              questionAnswers,
+                              learningPlan,
+                              isStreaming,
+                              onSubmitAnswer: onSubmitQuestionAnswer,
+                              onPracticeAction,
+                              onFocusPlanNode: prefillPlanNode,
+                            }}
+                          >
+                            <ObsidianMarkdown
+                              markdown={msg.content}
+                              bookSlug={book?.slug}
+                              isDark={isDark}
+                              onWikilinkClick={onWikilinkClick}
+                              showFrontmatter={false}
+                              compact
+                            />
+                          </LearnHarnessProvider>
                         ) : showEmptyFallback ? (
                           msg.note_updated_on_disk ? (
-                            <p className="text-[13px] leading-relaxed text-[#64748B] dark:text-slate-400">
+                            <p className="text-[13px] leading-relaxed text-ink-2">
                               已直接更新中间笔记画布
                             </p>
                           ) : (
                             <div
                               data-testid="chat-empty-fallback-card"
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-[12.5px] leading-relaxed text-[#64748B] dark:border-slate-700/80 dark:bg-[#11192B] dark:text-slate-400"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-line-strong bg-paper px-3 py-2 text-[12.5px] leading-relaxed text-ink-2"
                             >
                               <span>（CLI 已执行完成但未返回正文内容，可重试或切换 CLI）</span>
                               {canRetryEmpty && onRetryMessage && (
@@ -1430,7 +1883,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                   data-testid="retry-empty-message-btn"
                                   onClick={() => void onRetryMessage(msg.id)}
                                   title="重新发送上一条消息"
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#334155] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:border-sky-800 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-line bg-panel px-2.5 py-1 text-[11.5px] font-medium text-ink-2 transition hover:border-line-strong hover:bg-selected hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
                                 >
                                   <RotateCcw className="h-3 w-3" />
                                   <span>重试</span>
@@ -1444,21 +1897,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           <div
                             role="alert"
                             data-testid="chat-error-card"
-                            className={`overflow-hidden rounded-xl border border-[#EFE0DC] bg-[#FFFBF9] shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-rose-900/45 dark:bg-[#1A1622] ${
+                            className={`overflow-hidden rounded-md border border-bad/30 bg-bad-soft ${
                               hasContent ? 'mt-3' : ''
                             }`}
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                               <div className="flex min-w-0 items-center gap-2">
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#F3D8D3] bg-[#FFF2EF] text-[#B85D65] dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300/90">
-                                  <AlertCircle className="h-3.5 w-3.5" />
-                                </span>
+                                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-bad" />
                                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                  <span className="text-xs font-semibold text-[#7C3A40] dark:text-rose-200/90">
+                                  <span className="text-xs font-semibold text-bad">
                                     本次对话执行失败
                                   </span>
                                   {msgModelCaption && (
-                                    <span className="truncate text-[11px] text-[#8C6E70] dark:text-slate-400">
+                                    <span className="truncate text-[11px] text-ink-2">
                                       {msgModelCaption}
                                     </span>
                                   )}
@@ -1472,7 +1923,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                   data-testid="retry-error-message-btn"
                                   onClick={() => void onRetryMessage(msg.id)}
                                   title="重新发送上一条消息"
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E8D2CD] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#7C3A40] transition hover:border-[#D9B6AE] hover:bg-[#FFF5F2] disabled:cursor-not-allowed disabled:opacity-45 dark:border-rose-900/60 dark:bg-[#131C2E] dark:text-rose-200 dark:hover:border-rose-800 dark:hover:bg-rose-950/50"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-bad/40 bg-panel px-2.5 py-1 text-[11.5px] font-medium text-bad transition hover:bg-bad-soft disabled:cursor-not-allowed disabled:opacity-45"
                                 >
                                   <RotateCcw className="h-3 w-3" />
                                   <span>重试</span>
@@ -1482,7 +1933,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
                             <div
                               data-testid="chat-error-detail"
-                              className="max-h-44 overflow-auto whitespace-pre-wrap break-words border-t border-[#F4E6E2] bg-white/85 px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-[#475569] select-text dark:border-rose-950/60 dark:bg-[#0F172A]/65 dark:text-slate-300"
+                              className="max-h-44 overflow-auto whitespace-pre-wrap break-words border-t border-bad/20 bg-panel/85 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-ink-2 select-text"
                             >
                               {errorText}
                             </div>
@@ -1491,8 +1942,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
                         {msg.note_updated_on_disk && (
                           <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#BAE6FD]/80 bg-[#F0F9FF] px-3 py-1.5 text-[11.5px] font-medium text-[#0369A1] dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-300">
-                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-sky-400" />
+                            <div className="inline-flex items-center gap-1.5 rounded-md border border-line-strong/80 bg-selected px-3 py-1.5 text-[11.5px] font-medium text-accent">
+                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-accent" />
                               <span>
                                 已由 {msgModelCaption || msg.cli_label || msg.cli_agent || '本地 CLI'} 写入 Obsidian 并同步画布
                               </span>
@@ -1503,7 +1954,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                 disabled={rollingBackSnapshotId !== null}
                                 onClick={() => void onRollbackSnapshot(msg.snapshot_id!)}
                                 title="一键撤回到本次 CLI 改写前的历史快照"
-                                className="inline-flex items-center gap-1 rounded-xl border border-[#BAE6FD] bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-[#0369A1] transition hover:bg-[#F0F9FF] hover:text-[#0284C7] disabled:cursor-wait disabled:opacity-50 dark:border-sky-800/70 dark:bg-[#0F172A] dark:text-sky-300 dark:hover:bg-sky-950/60"
+                                className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-accent transition hover:bg-selected hover:text-accent disabled:cursor-wait disabled:opacity-50"
                               >
                                 {rollingBackSnapshotId === msg.snapshot_id ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -1523,10 +1974,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         {msg.canvas_markdown &&
                           !msg.note_updated_on_disk &&
                           (book || selectedSubject) && (
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/75 px-3.5 py-2.5 dark:border-sky-800/60 dark:bg-sky-950/35">
-                              <div className="flex items-center gap-2 text-xs font-medium text-[#0369A1] dark:text-sky-200">
-                                <Sparkles className="h-4 w-4 text-[#0284C7] dark:text-sky-400" />
-                                <span>已生成可落盘的 Obsidian 笔记内容</span>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-panel px-3 py-2">
+                              <div className="flex items-center gap-2 text-xs font-medium text-ink-2">
+                                <FileText className="h-3.5 w-3.5 text-ink-3" />
+                                <span>已生成可写入 Obsidian 的笔记内容</span>
                               </div>
                               <button
                                 type="button"
@@ -1540,7 +1991,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                     setApplyingId(null);
                                   }
                                 }}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#0369A1] disabled:opacity-60 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+                                className="inline-flex items-center gap-1.5 rounded bg-solid px-3 py-1.5 text-xs font-semibold text-solid-fg transition hover:bg-solid-hover disabled:opacity-60"
                               >
                                 <ArrowRightToLine className="h-3.5 w-3.5" />
                                 <span>
@@ -1558,19 +2009,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         )}
 
                         {msgModelCaption && !hasError && (
-                          <div className="mt-1.5 text-[11px] text-[#94A3B8] dark:text-slate-500">
+                          <div className="mt-2 text-[11px] text-ink-3 opacity-60 transition group-hover:opacity-100">
                             {msgModelCaption}
                           </div>
                         )}
                       </>
                     )}
                   </div>
-
-                  {isUser && (
-                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                      <User className="h-4 w-4" />
-                    </div>
-                  )}
                 </div>
               );
             })}
@@ -1588,7 +2033,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   liveTrace?.phaseLabel ||
                   (activeDriver && activeDriver.id !== 'manual'
                     ? `正在调用 ${liveCliTarget}…`
-                    : '正在思考中…');
+                    : '正在生成…');
                 const liveRuntimeModel = liveTrace?.modelLabel || liveTrace?.model || '';
                 const showLiveModelBadge = Boolean(
                   liveTrace &&
@@ -1596,26 +2041,23 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     !traceHeaderText.includes(liveRuntimeModel)
                 );
                 return (
-                  <div className="flex gap-3">
-                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#BAE6FD]/80 bg-[#F0F9FF] text-[#0284C7] dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-400">
-                      <Bot className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="overflow-hidden rounded-xl border border-[#DCE6F2] bg-[#F8FAFC] dark:border-slate-700/80 dark:bg-[#11192B]">
+                  <div className="border-l border-line pl-4">
+                    <div className="min-w-0 space-y-2.5">
+                      <div className="overflow-hidden rounded border border-line bg-panel">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                           <div className="flex min-w-0 items-center gap-2">
-                            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#0284C7] dark:bg-sky-400" />
-                            <span className="truncate text-xs font-medium text-[#0F172A] dark:text-slate-100">
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-3" />
+                            <span className="truncate text-xs font-medium text-ink">
                               {traceHeaderText}
                             </span>
                             {showLiveModelBadge && (
-                              <span className="hidden max-w-[180px] shrink-0 truncate rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#64748B] ring-1 ring-[#E2E8F0] sm:inline-block dark:bg-[#0F172A] dark:text-slate-400 dark:ring-slate-700">
-                                {liveCliTarget}
+                              <span className="hidden max-w-[180px] shrink-0 truncate text-[11px] text-ink-3 sm:inline-block">
+                                · {liveCliTarget}
                               </span>
                             )}
                             {liveTrace?.resumed && (
-                              <span className="shrink-0 rounded bg-[#F0F9FF] px-1.5 py-0.5 text-[10px] font-medium text-[#0369A1] ring-1 ring-[#BAE6FD]/70 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-800/60">
-                                已续接会话
+                              <span className="shrink-0 text-[11px] text-ink-3">
+                                · 已续接
                               </span>
                             )}
                           </div>
@@ -1625,7 +2067,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setTraceExpanded((v) => !v)}
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#64748B] transition hover:bg-white hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-ink-2 transition hover:bg-panel hover:text-ink"
                               >
                                 <span>步骤 ({liveTrace.toolEvents.length})</span>
                                 {traceExpanded ? (
@@ -1638,7 +2080,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                             <button
                               type="button"
                               onClick={onStopStreaming}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                              className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2.5 py-1 text-[11px] font-medium text-ink-2 transition hover:border-line hover:bg-bad-soft hover:text-bad"
                             >
                               <Square className="h-2.5 w-2.5 fill-current" />
                               <span>停止</span>
@@ -1647,14 +2089,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         </div>
 
                         {livePrecisionLabel && (
-                          <div className="flex items-center gap-1.5 border-t border-[#EDF1F5] bg-[#F0F9FF]/70 px-3 py-1.5 text-[11px] font-medium text-[#0369A1] dark:border-slate-800 dark:bg-sky-950/35 dark:text-sky-300">
-                            <Target className="h-3 w-3 shrink-0 text-[#0284C7] dark:text-sky-400" />
+                          <div className="flex items-center gap-1.5 border-t border-line bg-selected/70 px-3 py-1.5 text-[11px] font-medium text-accent">
+                            <Target className="h-3 w-3 shrink-0 text-accent" />
                             <span className="truncate">{livePrecisionLabel}</span>
                           </div>
                         )}
 
                         {traceExpanded && liveTrace && liveTrace.toolEvents.length > 0 && (
-                          <div className="space-y-1 border-t border-[#E5EAF0] px-2.5 py-2 dark:border-slate-800">
+                          <div className="space-y-1 border-t border-line px-2.5 py-2">
                             {liveTrace.toolEvents.map((ev, idx) => (
                               <ToolEventRow key={`${ev.tool}-${idx}`} event={ev} />
                             ))}
@@ -1662,9 +2104,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         )}
 
                         {liveTrace?.fileChangedFilename && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#BAE6FD]/70 bg-[#F0F9FF] px-3 py-1.5 text-[11px] font-medium text-[#0369A1] dark:border-sky-800/50 dark:bg-sky-950/40 dark:text-sky-300">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-strong/70 bg-selected px-3 py-1.5 text-[11px] font-medium text-accent">
                             <span className="inline-flex items-center gap-1.5">
-                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-sky-400" />
+                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-accent" />
                               <span>
                                 已由 {liveCliTarget || liveTrace.label || liveTrace.cli} 写入 Obsidian 并同步画布
                               </span>
@@ -1674,7 +2116,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                                 type="button"
                                 disabled={rollingBackSnapshotId !== null}
                                 onClick={() => void onRollbackSnapshot(liveTrace.snapshotId!)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#BAE6FD] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#0369A1] transition hover:bg-[#E0F2FE] disabled:opacity-50 dark:border-sky-800/70 dark:bg-[#0F172A] dark:text-sky-300 dark:hover:bg-sky-950/60"
+                                className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-0.5 text-[10.5px] font-medium text-accent transition hover:bg-selected disabled:opacity-50"
                               >
                                 {rollingBackSnapshotId === liveTrace.snapshotId ? (
                                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -1688,15 +2130,31 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         )}
                       </div>
 
-                      {streamingText && (
-                        <ObsidianMarkdown
-                          markdown={streamingText}
-                          bookSlug={book?.slug}
-                          isDark={isDark}
-                          onWikilinkClick={onWikilinkClick}
-                          showFrontmatter={false}
-                          compact
-                        />
+                      {streamingText ? (
+                        <LearnHarnessProvider
+                          value={{
+                            messageId: 'streaming',
+                            questionAnswers,
+                            learningPlan,
+                            isStreaming: true,
+                          }}
+                        >
+                          <ObsidianMarkdown
+                            markdown={streamingText}
+                            bookSlug={book?.slug}
+                            isDark={isDark}
+                            onWikilinkClick={onWikilinkClick}
+                            showFrontmatter={false}
+                            compact
+                          />
+                        </LearnHarnessProvider>
+                      ) : (
+                        <div
+                          data-testid="streaming-waiting-indicator"
+                          className="px-0.5 py-1 text-xs tabular-nums text-ink-3"
+                        >
+                          {elapsedSec > 0 ? `等待首个输出 · ${elapsedSec}s` : '等待首个输出…'}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1707,38 +2165,42 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
       </div>
 
-      {/* Clean ChatGPT-Style Bottom Composer */}
-      <div className="shrink-0 border-t border-[#E5EAF0] bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="mx-auto max-w-2xl">
-          {/* Compact quick chips when conversation already started */}
-          {messages.length > 0 && !selectedText && (
-            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
-              {quickPrompts.slice(0, 3).map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  disabled={isStreaming}
-                  onClick={() => void handleSubmit(prompt)}
-                  className="shrink-0 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] disabled:opacity-50 dark:border-slate-700/80 dark:bg-[#131C2E] dark:text-slate-300 dark:hover:border-sky-800 dark:hover:bg-sky-950/40 dark:hover:text-sky-300"
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          )}
-
+      {/* Clean Unified ChatGPT-Style Bottom Composer */}
+      <div className="shrink-0 border-t border-line bg-panel px-3.5 py-2.5">
+        <div className={`mx-auto ${isMaximized ? 'max-w-3xl' : 'max-w-2xl'}`}>
           {/* Selected text quote bar */}
           {selectedText && (
-            <div className="mb-2 flex items-start justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/80 px-3 py-2 text-xs dark:border-sky-800/60 dark:bg-sky-950/35">
+            <div className="mb-2 flex items-start justify-between gap-2 rounded-md border border-line-strong bg-selected/80 px-3 py-2 text-xs">
               <div className="min-w-0 flex-1">
-                <div className="mb-0.5 flex items-center gap-1.5 font-semibold text-[#0369A1] dark:text-sky-300">
+                <div className="mb-0.5 flex items-center gap-1.5 font-semibold text-accent">
                   <Quote className="h-3 w-3" />
                   <span>追问选中片段</span>
                 </div>
-                <p className="line-clamp-2 whitespace-pre-wrap text-[11.5px] text-[#475569] dark:text-slate-300">
+                <p className="line-clamp-2 whitespace-pre-wrap text-[11.5px] text-ink-2">
                   {selectedText}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="selection-quote-btn"
+                    title="将选中片段作为引用插入输入框，不自动发送"
+                    onClick={handleQuoteSelection}
+                    className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-1 text-xs font-medium text-ink-2 hover:bg-selected"
+                  >
+                    <Quote className="h-3 w-3 text-accent" />
+                    <span>引用</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="selection-socratic-btn"
+                    title="切换到苏格拉底教学模式并针对选中片段发摸底题卡"
+                    disabled={isStreaming}
+                    onClick={() => void handleSocraticSelection()}
+                    className="inline-flex items-center gap-1 rounded border border-line bg-muted px-2 py-1 text-xs font-medium text-ok hover:bg-muted disabled:opacity-50"
+                  >
+                    <GraduationCap className="h-3 w-3" />
+                    <span>苏格拉底学这段</span>
+                  </button>
                   {SELECTION_ACTIONS.map(([label, instruction]) => (
                     <button
                       key={label}
@@ -1746,7 +2208,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       title={instruction}
                       disabled={isStreaming}
                       onClick={() => void handleSubmit(instruction + ' 仅在对话中回答，不修改笔记。')}
-                      className="rounded-lg border border-sky-200 bg-white px-2 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200 dark:hover:bg-sky-900"
+                      className="rounded border border-line-strong bg-panel px-2 py-1 text-xs font-medium text-accent hover:bg-selected disabled:opacity-50"
                     >
                       {label}
                     </button>
@@ -1757,244 +2219,68 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 type="button"
                 onClick={onClearSelectedText}
                 aria-label="清除引用片段"
-                className="rounded-md p-1 text-[#64748B] hover:bg-sky-100 hover:text-[#0F172A] dark:hover:bg-sky-900/50 dark:hover:text-slate-200"
+                className="rounded-md p-1 text-ink-2 hover:bg-selected hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          {/* Course Scope + Removable Focus Document + Extra References Context Chip Bar */}
-          {(effectiveSubject || activeDocInfo || displayedExtraRefs.length > 0 || hasAnyWorkspaceDocs) && (
+          {/* Queued Follow-up Chip (while streaming) */}
+          {queuedFollowup && queuedFollowup.threadKey === draftKey && (
             <div
-              data-testid="context-chip-bar"
-              className="relative mb-2 flex flex-wrap items-center gap-1.5"
+              data-testid="queued-followup-chip"
+              className="mb-2 flex items-start justify-between gap-2 rounded-md border border-line bg-muted/85 px-3 py-2 text-xs text-warn"
             >
-              {/* Persistent Active Course Scope Pill (always available even when single-file focus is detached) */}
-              {effectiveSubject && (
-                <span
-                  data-testid="course-scope-chip"
-                  title={
-                    courseMaterialCount > 0
-                      ? `当前课程「${effectiveSubject}」：AI 可自由翻阅本课程全部 ${courseMaterialCount} 份课件与笔记`
-                      : `当前课程「${effectiveSubject}」：AI 可在该课程目录下自由问答与写入笔记`
-                  }
-                  className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#DCE6F2] bg-[#F7F9FB] px-2 py-0.5 text-[11px] font-medium text-[#334155] dark:border-slate-700/80 dark:bg-[#131C2E] dark:text-slate-200"
-                >
-                  <BookOpen className="h-3 w-3 shrink-0 text-[#0284C7] dark:text-sky-400" />
-                  <span className="truncate">
-                    课程: {effectiveSubject}
-                    {courseMaterialCount > 0 ? ` (可自由翻阅 ${courseMaterialCount} 份资料)` : ''}
-                  </span>
-                </span>
-              )}
-
-              {/* Optional Removable Focused Document Chip OR Quiet + 关联当前文档 Link */}
-              {activeDocInfo &&
-                (attachActiveContext ? (
-                  <span
-                    data-testid="active-context-chip"
-                    title={`当前聚焦画布文档：${activeDocInfo.tooltip}（取消聚焦后 AI 仍可自由翻阅当前课程全部资料）`}
-                    className="inline-flex max-w-[240px] items-center gap-1 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] py-0.5 pl-2 pr-1 text-[11px] font-medium text-[#0369A1] dark:border-sky-800/60 dark:bg-sky-950/45 dark:text-sky-300"
-                  >
-                    <FileText className="h-3 w-3 shrink-0 text-[#0284C7] dark:text-sky-400" />
-                    <span className="shrink-0 text-[#0284C7]/80 dark:text-sky-400/80">
-                      聚焦:
-                    </span>
-                    <span className="truncate">{activeDocInfo.label}</span>
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() => onToggleAttachActiveContext(false)}
-                      title="取消聚焦单篇文档（AI 仍可自由翻阅当前课程全部资料）"
-                      aria-label="取消关联当前文档"
-                      data-testid="detach-active-context-btn"
-                      className="ml-0.5 rounded p-0.5 text-[#0284C7]/75 transition hover:bg-[#E0F2FE] hover:text-[#0369A1] disabled:opacity-40 dark:text-sky-400/75 dark:hover:bg-sky-900/60 dark:hover:text-sky-200"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={() => onToggleAttachActiveContext(true)}
-                    data-testid="reattach-active-context-btn"
-                    title={`手动聚焦当前画布文档：${activeDocInfo.tooltip}`}
-                    className="inline-flex items-center rounded-lg border border-dashed border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] transition hover:border-[#0284C7] hover:bg-[#F0F9FF] hover:text-[#0369A1] disabled:opacity-40 dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-400 dark:hover:border-sky-500 dark:hover:text-sky-300"
-                  >
-                    + 聚焦当前文档
-                  </button>
-                ))}
-
-              {/* Extra Attached References Chips */}
-              {displayedExtraRefs.map((ref) => {
-                const refKey = getContextRefKey(ref);
-                const refLabel =
-                  (ref.label || '').trim() ||
-                  ref.filename?.replace(/\.md$/i, '') ||
-                  ref.book_slug ||
-                  '引用资料';
-                return (
-                  <span
-                    key={refKey}
-                    data-testid="extra-context-chip"
-                    title={`额外引用资料：${refLabel}`}
-                    className="inline-flex max-w-[200px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-0.5 pl-2 pr-1 text-[11px] font-medium text-[#334155] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-200"
-                  >
-                    <FileText className="h-3 w-3 shrink-0 text-[#64748B] dark:text-slate-400" />
-                    <span className="truncate">{refLabel}</span>
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() => onRemoveExtraRef(ref)}
-                      title={`移除引用：${refLabel}`}
-                      aria-label={`移除引用 ${refLabel}`}
-                      className="ml-0.5 rounded p-0.5 text-[#94A3B8] transition hover:bg-slate-200/70 hover:text-[#334155] disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                );
-              })}
-
-              {/* Subtle + 引用 Picker */}
-              {hasAnyWorkspaceDocs && (
-                <div ref={refPickerRef}>
-                  <button
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={() => {
-                      setCliDropdownOpen(false);
-                      setRefPickerOpen((v) => !v);
-                    }}
-                    data-testid="add-ref-btn"
-                    aria-haspopup="dialog"
-                    aria-expanded={refPickerOpen}
-                    title="跨资料附加更多课件或笔记到本次对话"
-                    className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-40 ${
-                      refPickerOpen
-                        ? 'border-[#0284C7] bg-[#EBF5FF] text-[#0369A1] dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-300'
-                        : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-400 dark:hover:border-sky-800 dark:hover:text-sky-300'
-                    }`}
-                  >
-                    + 引用
-                  </button>
-
-                  {refPickerOpen && (
-                    <div
-                      role="dialog"
-                      aria-label="选择要引用的课件或笔记"
-                      data-testid="add-ref-popover"
-                      className="absolute bottom-full right-0 z-30 mb-1.5 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[#DCE4EE] bg-white shadow-lg dark:border-slate-700 dark:bg-[#11192B]"
-                    >
-                      <div className="flex items-center justify-between border-b border-[#EDF1F5] px-3 py-2 dark:border-slate-800">
-                        <span className="text-[11.5px] font-semibold text-[#0F172A] dark:text-slate-100">
-                          选择引用（可多选）
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setRefPickerOpen(false)}
-                          aria-label="关闭引用选择"
-                          className="rounded p-0.5 text-[#94A3B8] hover:bg-slate-100 hover:text-[#475569] dark:hover:bg-slate-800"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="flex gap-1 px-2 pt-2">
-                        {(['source', 'note'] as const).map(kind => (
-                          <button type="button" key={kind} aria-pressed={refTab === kind}
-                            onClick={() => { setRefTab(kind); setRefFilter(''); }}
-                            className={`flex-1 rounded-lg py-1 text-xs ${refTab === kind
-                              ? 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-100'
-                              : 'text-slate-500 dark:text-slate-400'}`}>
-                            {kind === 'source' ? '资料' : '笔记'}
-                          </button>
-                        ))}
-                      </div>
-                      {totalRefCandidates > 0 && (
-                        <div className="border-b border-[#EDF1F5] px-2.5 py-1.5 dark:border-slate-800">
-                          <input
-                            type="text"
-                            value={refFilter}
-                            onChange={(e) => setRefFilter(e.target.value)}
-                            placeholder="筛选课件或笔记…"
-                            aria-label="筛选可引用资料"
-                            className="w-full rounded-lg border border-[#DCE4EE] bg-[#F8FAFC] px-2.5 py-1 text-[11.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#0284C7] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0D1525] dark:text-slate-100"
-                          />
-                        </div>
-                      )}
-
-                      <div className="max-h-56 overflow-y-auto p-1.5">
-                        {filteredRefGroups.length === 0 ? (
-                          <div className="px-2.5 py-4 text-center text-[11px] text-[#94A3B8] dark:text-slate-500">
-                            {refFilter ? '未找到匹配项' : refTab === 'source' ? '暂无已解析的 PDF 或 PPTX' : '暂无可引用的笔记'}
-                          </div>
-                        ) : (
-                          filteredRefGroups.map((group) => (
-                            <div key={group.subject} className="mb-1.5 last:mb-0">
-                              <div className="px-2 py-1 text-[10px] font-semibold tracking-wide text-[#94A3B8] dark:text-slate-500">
-                                {group.subject}
-                              </div>
-                              <div className="space-y-0.5">
-                                {group.items.map((item) => (
-                                  <button
-                                    key={item.key}
-                                    title={item.label}
-                                    aria-pressed={item.isSelected}
-                                    type="button"
-                                    onClick={() => {
-                                      const cleanRef: ExtraContextRef = {
-                                        kind: item.kind,
-                                        supplement_id: item.supplement_id,
-                                        book_slug: item.book_slug,
-                                        chapter_id: item.chapter_id,
-                                        subject: item.subject,
-                                        filename: item.filename,
-                                        label: item.label,
-                                      };
-                                      if (item.isSelected) {
-                                        onRemoveExtraRef(cleanRef);
-                                      } else {
-                                        onAddExtraRef(cleanRef);
-                                      }
-
-                                    }}
-                                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
-                                      item.isSelected
-                                        ? 'bg-[#F0F9FF] text-[#0369A1] dark:bg-sky-950/50 dark:text-sky-300'
-                                        : 'text-[#334155] hover:bg-[#F8FAFC] dark:text-slate-200 dark:hover:bg-slate-800/70'
-                                    }`}
-                                  >
-                                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                                      {item.isSelected ? (
-                                        <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
-                                      ) : (
-                                        <FileText className="h-3 w-3 text-[#94A3B8] dark:text-slate-500" />
-                                      )}
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                                      {item.label}
-                                    </span>
-                                    {item.subtitle && (
-                                      <span className="shrink-0 text-[10px] text-[#94A3B8] dark:text-slate-500">
-                                        {item.subtitle}
-                                      </span>
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
+              <div className="min-w-0 flex-1">
+                <div className="mb-0.5 flex items-center gap-1.5 font-medium">
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-warn" />
+                  <span>已排队，本轮结束后自动发送</span>
                 </div>
-              )}
+                <p className="line-clamp-2 whitespace-pre-wrap break-words text-[11.5px] text-warn/90">
+                  {queuedFollowup.text}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  title="把排队消息放回输入框继续编辑"
+                  onClick={() => {
+                    const textToEdit = queuedFollowup.text;
+                    setQueuedFollowup(null);
+                    patchDraft({
+                      input: input.trim() ? `${textToEdit}\n${input}` : textToEdit,
+                    });
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-line/80 bg-panel px-2 py-0.5 text-[11px] font-medium text-warn hover:bg-muted"
+                >
+                  <Pencil className="h-2.5 w-2.5" />
+                  <span>编辑</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="取消排队追问"
+                  title="取消排队追问"
+                  onClick={() => setQueuedFollowup(null)}
+                  className="rounded-md p-1 text-warn hover:bg-muted"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
+
+          {/* Side-Chat Clarification Drawer */}
+          <SideChatDrawer
+            open={sideChatOpen}
+            subject={effectiveSubject || '__general__'}
+            cliAgent={activeDriver?.id || selectedCli}
+            cliModel={activeModelInfo.effectiveModelId || ''}
+            activeNoteTitle={activeNoteFilename?.replace(/\.md$/i, '') || book?.title || ''}
+            isDark={isDark}
+            onClose={() => setSideChatOpen(false)}
+          />
 
           {/* Always-Enabled Rounded ChatGPT Composer */}
           <div
@@ -2005,7 +2291,40 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               e.stopPropagation();
               addImages(e.dataTransfer.files);
             }}
-            className="rounded-2xl border border-[#DCE4EE] bg-[#F8FAFC] px-3 pt-2.5 pb-2 transition focus-within:border-[#0284C7]/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#0284C7]/10 dark:border-slate-700/80 dark:bg-[#131C2E] dark:focus-within:border-sky-500/60 dark:focus-within:ring-sky-500/15">
+            className="relative rounded-md border border-line bg-paper px-3 pt-2 pb-1.5 transition focus-within:border-accent/60 focus-within:bg-panel focus-within:ring-2 focus-within:ring-accent/10">
+            {displayedExtraRefs.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap items-center gap-1" data-testid="extra-refs-row">
+                {displayedExtraRefs.map((ref) => {
+                  const refKey = getContextRefKey(ref);
+                  const refLabel =
+                    (ref.label || '').trim() ||
+                    ref.filename?.replace(/\.md$/i, '') ||
+                    ref.book_slug ||
+                    '引用资料';
+                  return (
+                    <span
+                      key={refKey}
+                      data-testid="extra-context-chip"
+                      title={`额外引用资料：${refLabel}`}
+                      className="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-line bg-panel py-0.5 pl-1.5 pr-1 text-[10.5px] font-medium text-ink-2"
+                    >
+                      <FileText className="h-3 w-3 shrink-0 text-ink-2" />
+                      <span className="truncate">{refLabel}</span>
+                      <button
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() => onRemoveExtraRef(ref)}
+                        title={`移除引用：${refLabel}`}
+                        aria-label={`移除引用 ${refLabel}`}
+                        className="ml-0.5 rounded p-0.5 text-ink-3 transition hover:bg-line/70 hover:text-ink-2 disabled:opacity-40"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <input ref={filePicker} type="file" multiple hidden accept="image/png,image/jpeg,image/webp"
               onChange={e => {
                 if (e.target.files) addImages(e.target.files);
@@ -2015,18 +2334,18 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <div className="mb-2 flex flex-wrap gap-2">
                 {images.map((file, i) => (
                   <div className="relative" key={i}>
-                    <img src={previews[i]} alt={file.name} className="h-14 w-14 rounded-lg border object-contain" />
+                    <img src={previews[i]} alt={file.name} className="h-14 w-14 rounded border object-contain" />
                     <button type="button" aria-label={`移除截图 ${i + 1}`}
-                      className="absolute -right-1 -top-1 rounded-full bg-slate-700 p-0.5 text-white"
+                      className="absolute -right-1 -top-1 rounded-full bg-ink-2 p-0.5 text-white"
                       onClick={() => patchDraft({ images: images.filter((_, n) => n !== i), error: '' })}>
                       <X className="h-3 w-3" />
                     </button>
                   </div>
                 ))}
-                <span className="self-center text-xs text-slate-500">仅本轮使用 · 不入资料库</span>
+                <span className="self-center text-xs text-ink-2">仅本轮使用 · 不入资料库</span>
               </div>
             )}
-            {(error || manualImages) && <div role="alert" className="mb-1 text-xs text-rose-500">
+            {(error || manualImages) && <div role="alert" className="mb-1 text-xs text-bad">
               {error || '手动模式无法读取截图，请切换到支持图片的模型'}
             </div>}
             <textarea
@@ -2041,38 +2360,265 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               onChange={(e) => patchDraft({ input: e.target.value })}
               onKeyDown={handleKeyDown}
               placeholder={composerPlaceholder}
-              className="max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
             />
 
-            {/* Bottom Action Bar: Keyboard Hint + Send/Stop */}
-            <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#E5EAF0]/70 pt-1.5 dark:border-slate-800/80">
-              <button type="button" title="添加临时截图（也可直接粘贴或拖入）" aria-label="添加临时截图"
-                onClick={() => filePicker.current?.click()} className="rounded-lg p-1 text-slate-500 hover:text-sky-600">
-                <ImagePlus className="h-4 w-4" />
-              </button>
-              <span className="flex-1 select-none text-[11px] text-[#94A3B8] dark:text-slate-500">
-                Enter 发送 · Shift+Enter 换行
-              </span>
+            {/* Unified Bottom Action Bar: Image + Compact Scope Chips + Suggestion Menu + Send/Stop */}
+            <div className="mt-1 flex items-center justify-between gap-1.5 border-t border-line/70 pt-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1" data-testid="context-chip-bar">
+                <button type="button" title="添加临时截图（也可直接粘贴或拖入）" aria-label="添加临时截图"
+                  onClick={() => filePicker.current?.click()} className="shrink-0 rounded p-1 text-ink-2 transition hover:bg-line/60 hover:text-accent">
+                  <ImagePlus className="h-4 w-4" />
+                </button>
 
-              <div className="flex shrink-0 items-center gap-2">
-                {isStreaming ? (
-                  <button
-                    type="button"
-                    onClick={onStopStreaming}
-                    title="停止生成"
-                    aria-label="停止生成"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white transition hover:bg-rose-700"
+                {effectiveSubject && (
+                  <span
+                    data-testid="course-scope-chip"
+                    title={
+                      courseMaterialCount > 0
+                        ? `当前课程「${effectiveSubject}」：可翻阅本课程全部 ${courseMaterialCount} 份课件与笔记`
+                        : `当前课程「${effectiveSubject}」`
+                    }
+                    className="inline-flex min-w-0 max-w-[148px] items-center gap-1 px-1.5 text-[11.5px] text-ink-2"
                   >
-                    <Square className="h-3 w-3 fill-current" />
-                  </button>
+                    <span className="truncate">{effectiveSubject}</span>
+                    {courseMaterialCount > 0 && (
+                      <span className="shrink-0 tabular-nums text-ink-3">
+                        · {courseMaterialCount}
+                      </span>
+                    )}
+                  </span>
+                )}
+
+                {activeDocInfo &&
+                  (attachActiveContext ? (
+                    <span
+                      data-testid="active-context-chip"
+                      title={`当前聚焦画布文档：${activeDocInfo.tooltip}`}
+                      className="inline-flex min-w-0 max-w-[130px] items-center gap-1 rounded bg-selected py-0.5 pl-1.5 pr-1 text-[11px] font-medium text-ink"
+                    >
+                      <span className="truncate">{activeDocInfo.label}</span>
+                      <button
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() => onToggleAttachActiveContext(false)}
+                        title="取消聚焦单篇文档"
+                        aria-label="取消关联当前文档"
+                        data-testid="detach-active-context-btn"
+                        className="rounded p-0.5 text-ink-3 transition hover:bg-muted hover:text-ink disabled:opacity-40"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => onToggleAttachActiveContext(true)}
+                      data-testid="reattach-active-context-btn"
+                      title={`聚焦当前画布文档：${activeDocInfo.tooltip}`}
+                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded px-2 text-[12px] font-medium text-ink-2 transition hover:bg-muted hover:text-ink disabled:opacity-40"
+                    >
+                      + 聚焦
+                    </button>
+                  ))}
+
+                {hasAnyWorkspaceDocs && (
+                  <div ref={refPickerRef} className="shrink-0">
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => {
+                        setCliDropdownOpen(false);
+                        setRefPickerOpen((v) => !v);
+                      }}
+                      data-testid="add-ref-btn"
+                      aria-haspopup="dialog"
+                      aria-expanded={refPickerOpen}
+                      title="跨资料附加更多课件或笔记到本次对话"
+                      className={`inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded px-2 text-[12px] font-medium transition disabled:opacity-40 ${
+                        refPickerOpen
+                          ? 'bg-muted text-ink'
+                          : 'text-ink-2 hover:bg-muted hover:text-ink'
+                      }`}
+                    >
+                      + 引用
+                    </button>
+
+                    {refPickerOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="选择要引用的课件或笔记"
+                        data-testid="add-ref-popover"
+                        className="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-line bg-panel shadow-pop"
+                      >
+                        <div className="flex items-center justify-between border-b border-line px-3 py-2">
+                          <span className="text-[11.5px] font-semibold text-ink">
+                            选择引用（可多选）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRefPickerOpen(false)}
+                            aria-label="关闭引用选择"
+                            className="rounded p-0.5 text-ink-3 hover:bg-muted hover:text-ink-2"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex gap-1 px-2 pt-2">
+                          {(['source', 'note'] as const).map(kind => (
+                            <button type="button" key={kind} aria-pressed={refTab === kind}
+                              onClick={() => { setRefTab(kind); setRefFilter(''); }}
+                              className={`flex-1 rounded py-1 text-xs ${refTab === kind
+                                ? 'bg-selected text-accent'
+                                : 'text-ink-2'}`}>
+                              {kind === 'source' ? '资料' : '笔记'}
+                            </button>
+                          ))}
+                        </div>
+                        {totalRefCandidates > 0 && (
+                          <div className="border-b border-line px-2.5 py-1.5">
+                            <input
+                              type="text"
+                              value={refFilter}
+                              onChange={(e) => setRefFilter(e.target.value)}
+                              placeholder="筛选课件或笔记…"
+                              aria-label="筛选可引用资料"
+                              className="w-full rounded border border-line bg-paper px-2.5 py-1 text-[11.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:bg-panel focus:outline-none"
+                            />
+                          </div>
+                        )}
+
+                        <div className="max-h-56 overflow-y-auto p-1.5">
+                          {filteredRefGroups.length === 0 ? (
+                            <div className="px-2.5 py-4 text-center text-[11px] text-ink-3">
+                              {refFilter ? '未找到匹配项' : refTab === 'source' ? '暂无已解析的学习资料' : '暂无可引用的笔记'}
+                            </div>
+                          ) : (
+                            filteredRefGroups.map((group) => (
+                              <div key={group.subject} className="mb-1.5 last:mb-0">
+                                <div className="px-2 py-1 text-[10px] font-semibold tracking-wide text-ink-3">
+                                  {group.subject}
+                                </div>
+                                <div className="space-y-0.5">
+                                  {group.items.map((item) => (
+                                    <button
+                                      key={item.key}
+                                      title={item.label}
+                                      aria-pressed={item.isSelected}
+                                      type="button"
+                                      onClick={() => {
+                                        const cleanRef: ExtraContextRef = {
+                                          kind: item.kind,
+                                          supplement_id: item.supplement_id,
+                                          book_slug: item.book_slug,
+                                          chapter_id: item.chapter_id,
+                                          subject: item.subject,
+                                          filename: item.filename,
+                                          label: item.label,
+                                        };
+                                        if (item.isSelected) {
+                                          onRemoveExtraRef(cleanRef);
+                                        } else {
+                                          onAddExtraRef(cleanRef);
+                                        }
+                                      }}
+                                      className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left transition ${
+                                        item.isSelected
+                                          ? 'bg-selected text-accent'
+                                          : 'text-ink-2 hover:bg-paper'
+                                      }`}
+                                    >
+                                      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                                        {item.isSelected ? (
+                                          <Check className="h-3.5 w-3.5 text-accent" />
+                                        ) : (
+                                          <FileText className="h-3 w-3 text-ink-3" />
+                                        )}
+                                      </span>
+                                      <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                                        {item.label}
+                                      </span>
+                                      {item.subtitle && (
+                                        <span className="shrink-0 text-[10px] text-ink-3">
+                                          {item.subtitle}
+                                        </span>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {messages.length > 0 && !selectedText && (
+                  <SuggestionMenu
+                    prompts={quickPrompts}
+                    disabled={isStreaming}
+                    onSelect={(prompt) => void handleSubmit(prompt)}
+                  />
+                )}
+
+                <button
+                  type="button"
+                  data-testid="side-chat-toggle"
+                  onClick={() => setSideChatOpen((v) => !v)}
+                  title="打开旁路快问小窗（临时问小概念，不打断主线教学/刷题）"
+                  className={`inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded px-1.5 text-[11px] font-medium transition ${
+                    sideChatOpen
+                      ? 'bg-selected text-accent'
+                      : 'text-ink-3 hover:bg-muted hover:text-ink'
+                  }`}
+                >
+                  旁路问
+                </button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!isNarrowPane && (
+                  <span className="hidden select-none whitespace-nowrap text-[10.5px] text-ink-3 xl:inline">
+                    {isStreaming ? 'Enter 排队' : 'Enter 发送'}
+                  </span>
+                )}
+                {isStreaming ? (
+                  <>
+                    {input.trim() && (
+                      <button
+                        type="button"
+                        data-testid="queue-followup-btn"
+                        disabled={recalling || isLoadingThread || detectingClis}
+                        onClick={() => void handleSubmit()}
+                        title="排队这条追问，本轮结束后自动发送"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-selected px-2.5 text-[11px] font-semibold text-accent transition hover:bg-selected disabled:opacity-45"
+                      >
+                        <Clock className="h-3 w-3" />
+                        <span>排队</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onStopStreaming}
+                      title="停止生成"
+                      aria-label="停止生成"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-bad text-white transition hover:bg-bad"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
                     disabled={recalling || isLoadingThread || detectingClis || manualImages || (!input.trim() && !images.length)}
                     onClick={() => void handleSubmit()}
-                    title="发送消息 (Enter)"
+                    title="发送消息 (Enter 发送 · Shift+Enter 换行 · Cmd/Ctrl+K 聚焦)"
                     aria-label="发送消息"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#0284C7] text-white transition hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-solid text-solid-fg transition hover:bg-solid-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-ink-3"
                   >
                     <Send className="h-3.5 w-3.5" />
                   </button>

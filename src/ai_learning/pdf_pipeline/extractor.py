@@ -290,6 +290,7 @@ class BookMetadata(BaseModel):
     author: str = ""
     subject: str = "未分类"
     course: str = ""
+    source_folder: str = ""
     template_profile: TemplateProfile = "stem_math"
     source_kind: SourceKind = "textbook"
     source_pdf: str
@@ -353,7 +354,9 @@ def create_symlink_or_copy(src: Path, dst: Path) -> bool:
 
 def slugify_book_name(name: str) -> str:
     """Create a clean filesystem-safe slug while preserving Chinese characters."""
-    stem = Path(name).stem if name.lower().endswith((".pdf", ".pptx")) else name
+    from .formats import strip_known_extension
+
+    stem = strip_known_extension(name)
     cleaned = re.sub(r'[\\/:*?"<>|\s]+', "-", stem.strip())
     cleaned = re.sub(r"[^\w\u4e00-\u9fff\-]+", "", cleaned)
     cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-_")
@@ -625,11 +628,38 @@ def extract_book(
     if not resolved_pdf.exists():
         raise FileNotFoundError(f"Material not found: {resolved_pdf}")
 
-    if resolved_pdf.suffix.lower() == ".pptx":
+    suffix = resolved_pdf.suffix.lower()
+    if suffix == ".pptx":
         from .pptx_extractor import extract_pptx
 
         return extract_pptx(
             pptx_path=resolved_pdf,
+            books_dir=books_dir,
+            notes_dir=notes_dir,
+            book_slug=book_slug,
+            book_title=book_title,
+            subject=subject,
+            course=course,
+            template_profile=template_profile,
+            ocr_mode=ocr_mode,
+            ocr_backend=ocr_backend,
+            render_pages=render_pages,
+            render_dpi=render_dpi,
+            extract_images=extract_images,
+            copy_source_file=copy_source_pdf,
+            progress_cb=progress_cb,
+            source_kind=source_kind,
+            link_source=link_source,
+            cfg=cfg,
+        )
+
+    from .formats import is_document_or_image_extension
+
+    if is_document_or_image_extension(suffix):
+        from .doc_extractor import extract_document
+
+        return extract_document(
+            file_path=resolved_pdf,
             books_dir=books_dir,
             notes_dir=notes_dir,
             book_slug=book_slug,

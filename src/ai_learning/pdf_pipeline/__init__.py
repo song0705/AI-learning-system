@@ -1,6 +1,15 @@
 """Adaptive PDF and PPTX inspection, OCR, chapter splitting, supplement appending, and figure extraction pipeline."""
 
 from .append import append_material_to_book
+from .doc_extractor import extract_document, inspect_document
+from .formats import (
+    MACOS_PICKER_EXTENSIONS,
+    SUPPORTED_FORMATS_LABEL,
+    SUPPORTED_SOURCE_EXTENSIONS,
+    SUPPORTED_SOURCE_EXTENSIONS_TUPLE,
+    is_supported_material_path,
+    validate_material_bytes,
+)
 from .extractor import (
     BookMetadata,
     ChapterContent,

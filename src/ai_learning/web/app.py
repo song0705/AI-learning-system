@@ -60,12 +60,43 @@ from ai_learning.agents.transport import (
 )
 from ai_learning.config import AppConfig, get_paths, load_config, public_config_view, save_config
 from ai_learning.jobs.queue import AsyncJobManager
+from ai_learning.learner_memory import (
+    clear_subject_memory,
+    delete_concept_record,
+    format_memory_prompt_block,
+    load_subject_memory,
+    record_answer_to_memory,
+    record_plan_to_memory,
+    record_practice_conclude_to_memory,
+    record_probe_summary_to_memory,
+    resolve_review_item,
+    serialize_subject_memory,
+)
+from ai_learning.learning_harness import (
+    TeachPhase,
+    ThreadMode,
+    build_side_chat_prompt,
+    extract_latest_learn_conclude,
+    extract_latest_learn_plan,
+    extract_latest_probe_summary,
+    is_valid_teach_phase,
+    is_valid_thread_mode,
+    merge_plan_preserving_progress,
+    normalize_teach_phase,
+    normalize_thread_mode,
+)
 from ai_learning.llm.client import extract_canvas_markdown, stream_review_chat
 from ai_learning.notes.manager import (
     GENERAL_SUBJECT_KEY,
     BookSummary,
     build_terminal_skill_prompt,
     clear_subject_chat_storage,
+    create_source_folder,
+    create_subject_folder,
+    create_subject_note,
+    delete_source_folder,
+    delete_subject_folder,
+    delete_subject_note,
     get_book_meta,
     get_chapter_content,
     get_chapter_markdown_dump,
@@ -79,8 +110,12 @@ from ai_learning.notes.manager import (
     load_cli_sessions,
     load_subject_chat_history,
     load_subject_cli_sessions,
+    move_book_source_folder,
+    move_subject_note,
     read_note,
     read_subject_note,
+    rename_source_folder,
+    rename_subject_folder,
     resolve_book_notes_dir,
     resolve_book_notes_dir_from_meta,
     resolve_obsidian_relative_path,
@@ -120,9 +155,18 @@ from ai_learning.notes.threads import (
     recall_turn,
     rename_thread,
     save_thread,
+    save_thread_answer,
     thread_meta_from_record,
+    update_thread_settings,
 )
 from ai_learning.pdf_pipeline.append import append_material_to_book
+from ai_learning.pdf_pipeline.formats import (
+    MACOS_PICKER_EXTENSIONS,
+    SUPPORTED_FORMATS_LABEL,
+    SUPPORTED_SOURCE_EXTENSIONS,
+    SUPPORTED_SOURCE_EXTENSIONS_TUPLE,
+    validate_material_bytes,
+)
 from ai_learning.pdf_pipeline.extractor import (
     PRESET_SUBJECTS,
     TEMPLATE_PROFILES,
@@ -215,6 +259,30 @@ class CreateSubjectRequest(BaseModel):
     name: str
 
 
+class CreateFolderRequest(BaseModel):
+    path: str
+
+
+class RenameFolderRequest(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class CreateNoteRequest(BaseModel):
+    path: str
+    title: str | None = None
+    content: str | None = None
+
+
+class MoveNoteRequest(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class MoveBookFolderRequest(BaseModel):
+    path: str = ""
+
+
 class SubjectChatRequest(BaseModel):
     message: str
     selected_text: str | None = ""
@@ -228,6 +296,7 @@ class SubjectChatRequest(BaseModel):
 class CreateThreadRequest(BaseModel):
     title: str = DEFAULT_THREAD_TITLE
     subject: str = ""
+    mode: ThreadMode = "chat"
 
     @field_validator("title", mode="before")
     @classmethod
@@ -243,6 +312,11 @@ class CreateThreadRequest(BaseModel):
             return ""
         return str(value)
 
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _coerce_mode(cls, value: Any) -> ThreadMode:
+        return normalize_thread_mode(str(value) if value is not None else "chat")
+
 
 class RecallTurnRequest(BaseModel):
     message_id: str = Field(min_length=1)
@@ -250,7 +324,40 @@ class RecallTurnRequest(BaseModel):
 
 
 class RenameThreadRequest(BaseModel):
-    title: str
+    title: str | None = None
+    mode: ThreadMode | None = None
+    teach_phase: TeachPhase | None = None
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _coerce_optional_mode(cls, value: Any) -> ThreadMode | None:
+        if value is None or str(value).strip() == "":
+            return None
+        if not is_valid_thread_mode(str(value)):
+            raise ValueError(f"Unsupported thread mode: {value!r}")
+        return normalize_thread_mode(str(value))
+
+    @field_validator("teach_phase", mode="before")
+    @classmethod
+    def _coerce_optional_phase(cls, value: Any) -> TeachPhase | None:
+        if value is None or str(value).strip() == "":
+            return None
+        if not is_valid_teach_phase(str(value)):
+            raise ValueError(f"Unsupported teach phase: {value!r}")
+        return normalize_teach_phase(str(value))
+
+
+class SideChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    cli_agent: str = "auto"
+    cli_model: str = ""
+    active_note_title: str = ""
+    recent_exchanges: list[dict[str, str]] = Field(default_factory=list)
+
+
+class SaveThreadAnswerRequest(BaseModel):
+    question_key: str = Field(min_length=1, max_length=160)
+    answer: dict[str, Any]
 
 
 def _decode_screenshots(images: list[str]) -> list[tuple[str, bytes]]:
@@ -291,6 +398,7 @@ class ThreadChatRequest(BaseModel):
     attach_active_context: bool = False
     extra_refs: list[dict[str, str]] = Field(default_factory=list)
     client_message_id: str = ""
+    mode: str = ""
 
     @field_validator(
         "selected_text",
@@ -625,21 +733,11 @@ def _make_chat_message(
 
 
 def _validate_material_upload(filename: str | None, content: bytes) -> tuple[str, str]:
-    """Validate uploaded PDF/PPTX filename, extension, and file signature."""
-    raw_name = Path((filename or "upload.pdf").replace("\\", "/")).name or "upload.pdf"
-    ext = Path(raw_name).suffix.lower()
-    if ext not in {".pdf", ".pptx"}:
-        raise HTTPException(
-            status_code=400,
-            detail="仅支持上传 PDF (.pdf) 或 PowerPoint (.pptx) 文件",
-        )
-    if not content:
-        raise HTTPException(status_code=400, detail="上传的文件为空")
-    if ext == ".pdf" and not content.lstrip().startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="文件内容不是有效的 PDF 文档")
-    if ext == ".pptx" and content[:4] not in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
-        raise HTTPException(status_code=400, detail="文件内容不是有效的 PPTX 课件文件")
-    return raw_name, ext
+    """Validate uploaded material filename, extension, and file signature across all supported formats."""
+    try:
+        return validate_material_bytes(filename, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _load_chapter_supplement_pages(
@@ -679,7 +777,7 @@ def _folder_materials(root: Path) -> list[str]:
     for directory, dirs, names in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__MACOSX"]
         for name in names:
-            if name.startswith((".", "~$")) or not name.lower().endswith((".pdf", ".pptx")):
+            if name.startswith((".", "~$")) or not name.lower().endswith(SUPPORTED_SOURCE_EXTENSIONS_TUPLE):
                 continue
             path = Path(directory) / name
             if not path.is_symlink() and path.is_file():
@@ -834,13 +932,22 @@ def _resolve_subject_dir_and_notes(
             subject_dir = cand if cand.is_relative_to(shelf_resolved) else None
         existing_notes: list[str] = []
         if subject_dir is not None and subject_dir.is_dir():
+            subject_resolved = subject_dir.resolve()
             existing_notes = sorted(
-                p.name
-                for p in subject_dir.glob("*.md")
+                p.relative_to(subject_resolved).as_posix()
+                for p in subject_resolved.rglob("*.md")
                 if p.is_file()
-                and not p.name.startswith(".")
-                and not (p.name.startswith("00-") and p.name.endswith("-MOC.md"))
-                and p.name != "00-学习总览-Dashboard.md"
+                and not any(
+                    part.startswith(".") or part.lower() == "assets"
+                    for part in p.relative_to(subject_resolved).parts
+                )
+                and not (
+                    len(p.relative_to(subject_resolved).parts) == 1
+                    and (
+                        (p.name.startswith("00-") and p.name.endswith("-MOC.md"))
+                        or p.name == "00-学习总览-Dashboard.md"
+                    )
+                )
             )
         return subject_dir, existing_notes
     except Exception:
@@ -2058,33 +2165,405 @@ def create_app() -> FastAPI:
         )
         return {"subject": matched, "subjects": serialized}
 
-    @application.get("/api/subjects/{subject}/notes/{filename}")
-    async def api_get_subject_note(subject: str, filename: str) -> dict[str, Any]:
+    @application.post("/api/subjects/{subject}/folders")
+    async def api_create_subject_folder(
+        subject: str,
+        payload: CreateFolderRequest,
+    ) -> dict[str, Any]:
         safe_subject = _validate_subject_segment(subject, allow_general=False)
-        safe_name = _validate_segment(filename, "note filename")
+        paths = get_paths()
         cfg = load_config()
         try:
-            note = await anyio.to_thread.run_sync(read_subject_note, cfg, safe_subject, safe_name)
+            created = await anyio.to_thread.run_sync(
+                create_subject_folder, cfg, safe_subject, payload.path
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": created,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/folders/rename")
+    async def api_rename_subject_folder(
+        subject: str,
+        payload: RenameFolderRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        try:
+            renamed = await anyio.to_thread.run_sync(
+                rename_subject_folder, cfg, safe_subject, payload.old_path, payload.new_path
+            )
+        except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": renamed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.delete("/api/subjects/{subject}/folders/{folder_path:path}")
+    async def api_delete_subject_folder(
+        subject: str,
+        folder_path: str,
+        recursive: bool = False,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        try:
+            removed = await anyio.to_thread.run_sync(
+                lambda: delete_subject_folder(
+                    cfg, safe_subject, folder_path, recursive=recursive
+                )
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "result": removed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/source-folders")
+    async def api_create_source_folder(
+        subject: str,
+        payload: CreateFolderRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            created = await anyio.to_thread.run_sync(
+                create_source_folder, subjects_dir, safe_subject, payload.path
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": created,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/source-folders/rename")
+    async def api_rename_source_folder(
+        subject: str,
+        payload: RenameFolderRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            renamed = await anyio.to_thread.run_sync(
+                rename_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_subject,
+                payload.old_path,
+                payload.new_path,
+            )
+        except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": renamed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
+
+    @application.delete("/api/subjects/{subject}/source-folders/{folder_path:path}")
+    async def api_delete_source_folder(
+        subject: str,
+        folder_path: str,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            removed = await anyio.to_thread.run_sync(
+                delete_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_subject,
+                folder_path,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "result": removed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
+
+    @application.post("/api/books/{slug}/source-folder")
+    async def api_move_book_source_folder(
+        slug: str,
+        payload: MoveBookFolderRequest,
+    ) -> dict[str, Any]:
+        safe_slug = _validate_segment(slug, "book slug")
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            meta = await anyio.to_thread.run_sync(
+                move_book_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_slug,
+                payload.path,
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "slug": meta.slug,
+            "source_folder": meta.source_folder,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
+
+    @application.post("/api/subjects/{subject}/notes/create")
+    async def api_create_subject_note(
+        subject: str,
+        payload: CreateNoteRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        try:
+            note = await anyio.to_thread.run_sync(
+                lambda: create_subject_note(
+                    cfg,
+                    safe_subject,
+                    payload.path,
+                    title=payload.title,
+                    content=payload.content,
+                )
+            )
+        except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "note": note.model_dump(),
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/notes/move")
+    async def api_move_subject_note(
+        subject: str,
+        payload: MoveNoteRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        try:
+            note = await anyio.to_thread.run_sync(
+                move_subject_note, cfg, safe_subject, payload.old_path, payload.new_path
+            )
+        except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "note": note.model_dump(),
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.get("/api/subjects/{subject}/notes/{filename:path}")
+    async def api_get_subject_note(subject: str, filename: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        cfg = load_config()
+        try:
+            note = await anyio.to_thread.run_sync(read_subject_note, cfg, safe_subject, filename)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"note": note.model_dump()}
 
-    @application.put("/api/subjects/{subject}/notes/{filename}")
+    @application.put("/api/subjects/{subject}/notes/{filename:path}")
     async def api_save_subject_note(
         subject: str,
         filename: str,
         payload: SaveNoteRequest,
     ) -> dict[str, Any]:
         safe_subject = _validate_subject_segment(subject, allow_general=False)
-        safe_name = _validate_segment(filename, "note filename")
         cfg = load_config()
         try:
             note = await anyio.to_thread.run_sync(
-                save_subject_note, cfg, safe_subject, safe_name, payload.content
+                save_subject_note, cfg, safe_subject, filename, payload.content
             )
         except (FileNotFoundError, ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"note": note.model_dump()}
+
+    @application.delete("/api/subjects/{subject}/notes/{filename:path}")
+    async def api_delete_subject_note(subject: str, filename: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        try:
+            removed = await anyio.to_thread.run_sync(
+                delete_subject_note, cfg, safe_subject, filename
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "result": removed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/source-folders")
+    async def api_create_source_folder(
+        subject: str,
+        payload: CreateFolderRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            created = await anyio.to_thread.run_sync(
+                create_source_folder, subjects_dir, safe_subject, payload.path
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": created,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+        }
+
+    @application.post("/api/subjects/{subject}/source-folders/rename")
+    async def api_rename_source_folder(
+        subject: str,
+        payload: RenameFolderRequest,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            renamed = await anyio.to_thread.run_sync(
+                rename_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_subject,
+                payload.old_path,
+                payload.new_path,
+            )
+        except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "folder": renamed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
+
+    @application.delete("/api/subjects/{subject}/source-folders/{folder_path:path}")
+    async def api_delete_source_folder(
+        subject: str,
+        folder_path: str,
+    ) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=False)
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            removed = await anyio.to_thread.run_sync(
+                delete_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_subject,
+                folder_path,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "result": removed,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
+
+    @application.post("/api/books/{slug}/source-folder")
+    async def api_move_book_source_folder(
+        slug: str,
+        payload: MoveBookFolderRequest,
+    ) -> dict[str, Any]:
+        safe_slug = _validate_segment(slug, "book slug")
+        paths = get_paths()
+        cfg = load_config()
+        subjects_dir = paths["root"] / "data" / "subjects"
+        try:
+            meta = await anyio.to_thread.run_sync(
+                move_book_source_folder,
+                subjects_dir,
+                paths["books_dir"],
+                safe_slug,
+                payload.path,
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        subjects = await anyio.to_thread.run_sync(
+            list_subject_directories, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        books = await anyio.to_thread.run_sync(
+            list_books, paths["books_dir"], paths["notes_dir"], cfg
+        )
+        return {
+            "slug": meta.slug,
+            "source_folder": meta.source_folder,
+            "subjects": [_serialize_subject_directory(s) for s in subjects],
+            "books": [b.model_dump() for b in books],
+        }
 
     @application.get("/api/subjects/{subject}/chat")
     async def api_get_subject_chat(subject: str) -> dict[str, Any]:
@@ -2606,6 +3085,7 @@ def create_app() -> FastAPI:
             _get_threads_dir(paths),
             title=req.title,
             subject=req.subject,
+            mode=req.mode,
         )
         return {"thread": record.model_dump()}
 
@@ -2621,6 +3101,134 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Thread '{safe_id}' not found") from exc
         return {"thread": record.model_dump()}
 
+    def _get_memory_dir(paths: dict[str, Path]) -> Path:
+        return paths["root"] / "data" / "memory"
+
+    @application.get("/api/subjects/{subject}/memory")
+    async def api_get_subject_memory(subject: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=True)
+        paths = get_paths()
+        memory = load_subject_memory(_get_memory_dir(paths), safe_subject)
+        return {"memory": serialize_subject_memory(memory)}
+
+    @application.post("/api/subjects/{subject}/memory/review/{item_id}/resolve")
+    async def api_resolve_subject_review(subject: str, item_id: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=True)
+        safe_item = _validate_segment(item_id, "review item id")
+        paths = get_paths()
+        memory = resolve_review_item(_get_memory_dir(paths), safe_subject, safe_item)
+        return {"memory": serialize_subject_memory(memory)}
+
+    @application.delete("/api/subjects/{subject}/memory/concepts/{concept_id:path}")
+    async def api_delete_subject_concept(subject: str, concept_id: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=True)
+        paths = get_paths()
+        memory = delete_concept_record(_get_memory_dir(paths), safe_subject, concept_id)
+        return {"memory": serialize_subject_memory(memory)}
+
+    @application.delete("/api/subjects/{subject}/memory")
+    async def api_clear_subject_memory(subject: str) -> dict[str, Any]:
+        safe_subject = _validate_subject_segment(subject, allow_general=True)
+        paths = get_paths()
+        memory = clear_subject_memory(_get_memory_dir(paths), safe_subject)
+        return {"memory": serialize_subject_memory(memory)}
+
+    @application.post("/api/subjects/{subject}/side-chat")
+    async def api_subject_side_chat(
+        subject: str,
+        payload: SideChatRequest,
+    ) -> StreamingResponse:
+        safe_subject = _validate_subject_segment(subject, allow_general=True)
+        clean_subj = "" if safe_subject == GENERAL_SUBJECT_KEY else safe_subject
+        paths = get_paths()
+        cfg = load_config()
+        question_text = payload.question.strip()
+        if not question_text:
+            raise HTTPException(status_code=400, detail="旁路提问不能为空")
+
+        prompt = build_side_chat_prompt(
+            question_text,
+            subject=clean_subj,
+            active_note_title=payload.active_note_title,
+            recent_exchanges=payload.recent_exchanges,
+        )
+        effective_driver = resolve_effective_cli(payload.cli_agent, cfg)
+        sse_headers = {
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+
+        if effective_driver in LOCAL_CLI_IDS:
+            cli_model_flag, _dm, _dml = _resolve_cli_model_selection(
+                effective_driver, cfg, payload.cli_model
+            )
+
+            async def side_cli_stream() -> AsyncIterator[str]:
+                try:
+                    async for evt in cli_drivers.stream_side_chat_cli_agent(
+                        cli_agent=effective_driver,
+                        project_root=paths["root"],
+                        prompt=prompt,
+                        cli_model=cli_model_flag,
+                        subject=safe_subject,
+                        registry=active_processes,
+                    ):
+                        if evt.event == "token":
+                            yield _sse_event("token", evt.data)
+                        elif evt.event == "done":
+                            yield _sse_event("done", {"text": str(evt.data.get("text") or "")})
+                        elif evt.event == "error":
+                            yield _sse_event("error", evt.data)
+                except Exception as exc:
+                    yield _sse_event("error", {"detail": str(exc)})
+
+            return StreamingResponse(
+                side_cli_stream(), media_type="text/event-stream", headers=sse_headers
+            )
+
+        if effective_driver == "llm_api" and public_config_view(cfg)["llm_configured"]:
+            async def side_llm_stream() -> AsyncIterator[str]:
+                from openai import AsyncOpenAI
+
+                try:
+                    client = AsyncOpenAI(
+                        api_key=cfg.llm_api_key.strip() or "ollama",
+                        base_url=cfg.llm_base_url.strip() or None,
+                    )
+                    stream = await client.chat.completions.create(
+                        model=cfg.llm_model.strip(),
+                        messages=[{"role": "user", "content": prompt}],
+                        stream=True,
+                    )
+                    chunks: list[str] = []
+                    async for chunk in stream:
+                        delta = (
+                            chunk.choices[0].delta.content
+                            if chunk.choices and chunk.choices[0].delta
+                            else None
+                        )
+                        if delta:
+                            chunks.append(delta)
+                            yield _sse_event("token", {"delta": delta})
+                    yield _sse_event("done", {"text": "".join(chunks)})
+                except Exception as exc:
+                    yield _sse_event("error", {"detail": str(exc)})
+
+            return StreamingResponse(
+                side_llm_stream(), media_type="text/event-stream", headers=sse_headers
+            )
+
+        async def side_unavail_stream() -> AsyncIterator[str]:
+            yield _sse_event(
+                "error",
+                {"detail": "当前为手动复制模式，请切换到本机 CLI 或云端 API 以使用旁路快问。"},
+            )
+
+        return StreamingResponse(
+            side_unavail_stream(), media_type="text/event-stream", headers=sse_headers
+        )
+
     @application.patch("/api/threads/{thread_id}")
     async def api_rename_thread(
         thread_id: str,
@@ -2629,12 +3237,49 @@ def create_app() -> FastAPI:
         safe_id = _validate_segment(thread_id, "thread id")
         paths = get_paths()
         try:
-            meta = rename_thread(_get_threads_dir(paths), safe_id, payload.title)
+            meta = update_thread_settings(
+                _get_threads_dir(paths),
+                safe_id,
+                title=payload.title,
+                mode=payload.mode,
+                teach_phase=payload.teach_phase,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Thread '{safe_id}' not found") from exc
         return {"thread": meta.model_dump()}
+
+    @application.post("/api/threads/{thread_id}/answers")
+    async def api_save_thread_answer(
+        thread_id: str,
+        payload: SaveThreadAnswerRequest,
+    ) -> dict[str, Any]:
+        safe_id = _validate_segment(thread_id, "thread id")
+        paths = get_paths()
+        try:
+            saved = save_thread_answer(
+                _get_threads_dir(paths),
+                safe_id,
+                payload.question_key,
+                payload.answer,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Thread '{safe_id}' not found") from exc
+        memory_subject = (saved.subject or "").strip() or GENERAL_SUBJECT_KEY
+        updated_mem = record_answer_to_memory(
+            _get_memory_dir(paths),
+            memory_subject,
+            answer=payload.answer,
+            learning_plan=saved.learning_plan,
+            thread_id=safe_id,
+        )
+        return {
+            "thread": saved.model_dump(),
+            "memory": serialize_subject_memory(updated_mem),
+        }
 
     @application.delete("/api/threads/{thread_id}")
     async def api_delete_thread(thread_id: str) -> dict[str, Any]:
@@ -2860,6 +3505,20 @@ def create_app() -> FastAPI:
             thread.title = auto_title_from_message(message_text)
         if clean_subject and not thread.subject:
             thread.subject = clean_subject
+        if payload.mode.strip() and is_valid_thread_mode(payload.mode):
+            req_mode = normalize_thread_mode(payload.mode)
+            if req_mode != thread.mode:
+                thread.mode = req_mode
+                thread.cli_sessions.clear()
+        effective_mode = normalize_thread_mode(thread.mode)
+        memory_subject_key = clean_subject or GENERAL_SUBJECT_KEY
+        subject_memory = load_subject_memory(_get_memory_dir(paths), memory_subject_key)
+        memory_prompt_block = format_memory_prompt_block(subject_memory, mode=effective_mode)
+        recent_answers_list = (
+            list(thread.question_answers.values())[-6:]
+            if thread.question_answers
+            else None
+        )
 
         user_msg = _make_chat_message(
             role="user",
@@ -2962,6 +3621,12 @@ def create_app() -> FastAPI:
                         registry=active_processes,
                         client_message_id=clean_client_msg_id,
                         dispatch_gate=session_dispatch_gate,
+                        mode=effective_mode,
+                        learning_plan=thread.learning_plan,
+                        recent_answers=recent_answers_list,
+                        teach_phase=thread.teach_phase,
+                        probe_summary=thread.probe_summary,
+                        memory_prompt_block=memory_prompt_block,
                     ):
                         if evt.event == "cli_meta":
                             if evt.data.get("session_id"):
@@ -3208,6 +3873,9 @@ def create_app() -> FastAPI:
                                     full_text = f"已由 {label} 直接写入 Obsidian 笔记并同步画布。"
 
                             canvas_md = extract_canvas_markdown(full_text)
+                            extracted_plan = extract_latest_learn_plan(full_text)
+                            extracted_probe = extract_latest_probe_summary(full_text)
+                            extracted_conclude = extract_latest_learn_conclude(full_text)
                             assistant_msg = _make_chat_message(
                                 role="assistant",
                                 content=full_text,
@@ -3223,6 +3891,33 @@ def create_app() -> FastAPI:
                             latest_thread = pending_thread(threads_dir, safe_id, user_msg["id"])
                             if latest_thread is None:
                                 return
+                            if extracted_probe is not None:
+                                latest_thread.probe_summary = extracted_probe
+                                latest_thread.teach_phase = "teaching"
+                                record_probe_summary_to_memory(
+                                    _get_memory_dir(paths),
+                                    memory_subject_key,
+                                    extracted_probe,
+                                    thread_id=safe_id,
+                                )
+                            if extracted_plan is not None:
+                                latest_thread.learning_plan = merge_plan_preserving_progress(
+                                    latest_thread.learning_plan, extracted_plan
+                                )
+                                latest_thread.teach_phase = "teaching"
+                                record_plan_to_memory(
+                                    _get_memory_dir(paths),
+                                    memory_subject_key,
+                                    latest_thread.learning_plan,
+                                    thread_id=safe_id,
+                                )
+                            if extracted_conclude is not None:
+                                record_practice_conclude_to_memory(
+                                    _get_memory_dir(paths),
+                                    memory_subject_key,
+                                    extracted_conclude,
+                                    thread_id=safe_id,
+                                )
                             if latest_session_id:
                                 latest_thread.cli_sessions[effective_driver] = latest_session_id
                             latest_thread.last_cli = effective_driver
@@ -3247,6 +3942,9 @@ def create_app() -> FastAPI:
                                     "cli_model": latest_model,
                                     "cli_model_label": latest_model_label,
                                     "thread": thread_meta,
+                                    "learning_plan": thread.learning_plan,
+                                    "probe_summary": thread.probe_summary,
+                                    "teach_phase": thread.teach_phase,
                                 },
                             )
                 except Exception as exc:
@@ -3325,12 +4023,21 @@ def create_app() -> FastAPI:
                         context_pack=context_pack,
                         course_catalog=course_catalog,
                         project_root=paths["root"],
+                        mode=effective_mode,
+                        learning_plan=thread.learning_plan,
+                        recent_answers=recent_answers_list,
+                        teach_phase=thread.teach_phase,
+                        probe_summary=thread.probe_summary,
+                        memory_prompt_block=memory_prompt_block,
                     ):
                         chunks.append(delta)
                         yield _sse_event("token", {"delta": delta})
 
                     full_text = "".join(chunks)
                     canvas_md = extract_canvas_markdown(full_text)
+                    extracted_plan = extract_latest_learn_plan(full_text)
+                    extracted_probe = extract_latest_probe_summary(full_text)
+                    extracted_conclude = extract_latest_learn_conclude(full_text)
                     assistant_msg = _make_chat_message(
                         role="assistant",
                         content=full_text,
@@ -3344,6 +4051,33 @@ def create_app() -> FastAPI:
                     if latest_thread is None:
                         return
                     thread = latest_thread
+                    if extracted_probe is not None:
+                        thread.probe_summary = extracted_probe
+                        thread.teach_phase = "teaching"
+                        record_probe_summary_to_memory(
+                            _get_memory_dir(paths),
+                            memory_subject_key,
+                            extracted_probe,
+                            thread_id=safe_id,
+                        )
+                    if extracted_plan is not None:
+                        thread.learning_plan = merge_plan_preserving_progress(
+                            thread.learning_plan, extracted_plan
+                        )
+                        thread.teach_phase = "teaching"
+                        record_plan_to_memory(
+                            _get_memory_dir(paths),
+                            memory_subject_key,
+                            thread.learning_plan,
+                            thread_id=safe_id,
+                        )
+                    if extracted_conclude is not None:
+                        record_practice_conclude_to_memory(
+                            _get_memory_dir(paths),
+                            memory_subject_key,
+                            extracted_conclude,
+                            thread_id=safe_id,
+                        )
                     thread.last_cli = "llm_api"
                     thread.last_model_label = llm_model
                     thread.messages.append(assistant_msg)
@@ -3365,6 +4099,9 @@ def create_app() -> FastAPI:
                             "cli_model": llm_model,
                             "cli_model_label": llm_model,
                             "thread": thread_meta,
+                            "learning_plan": thread.learning_plan,
+                            "probe_summary": thread.probe_summary,
+                            "teach_phase": thread.teach_phase,
                         },
                     )
                 except Exception as exc:
@@ -3397,6 +4134,12 @@ def create_app() -> FastAPI:
             extra_context_items=extra_context_items or None,
             context_pack=context_pack,
             course_catalog=course_catalog,
+            mode=effective_mode,
+            learning_plan=thread.learning_plan,
+            recent_answers=recent_answers_list,
+            teach_phase=thread.teach_phase,
+            probe_summary=thread.probe_summary,
+            memory_prompt_block=memory_prompt_block,
         )
         mode_note = (
             "当前已启用 **终端内置 Skill 手动复制模式**（零外部 API 费用）。"
@@ -3497,17 +4240,18 @@ def create_app() -> FastAPI:
 
         # Use the system's dedicated dialogs so navigating a folder in file
         # mode cannot submit it. Keep NSOpenPanel for explicit mixed selection.
+        picker_exts_json = json.dumps(MACOS_PICKER_EXTENSIONS)
         if mode == "mixed":
             # Set the type filter first: it can reset canChooseDirectories on macOS.
-            picker_script = """
+            picker_script = f"""
             ObjC.import("AppKit");
             const app = $.NSApplication.sharedApplication;
             const panel = $.NSOpenPanel.openPanel;
-            panel.allowedFileTypes = ["pdf", "pptx"];
+            panel.allowedFileTypes = {picker_exts_json};
             panel.canChooseFiles = true;
             panel.canChooseDirectories = true;
             panel.allowsMultipleSelection = true;
-            panel.message = "选择文件或文件夹，可多选。将导入子文件夹中的 PDF 和 PPTX，不复制原文件。";
+            panel.message = "选择学习资料文件或文件夹（支持 PDF/PPTX/MD/Word/TXT/Notebook/HTML/图片），不复制原文件。";
             panel.prompt = "添加";
             app.activateIgnoringOtherApps(true);
             const accepted = Number(panel.runModal) === Number($.NSModalResponseOK);
@@ -3516,10 +4260,10 @@ def create_app() -> FastAPI:
 
         else:
             selection = (
-                'app.chooseFile({withPrompt: "选择 PDF 或 PPTX 文件，可多选", '
-                'ofType: ["pdf", "pptx"], multipleSelectionsAllowed: true})'
+                f'app.chooseFile({{withPrompt: "选择学习资料文件（PDF/PPTX/MD/Word/TXT/Notebook/HTML/图片），可多选", '
+                f'ofType: {picker_exts_json}, multipleSelectionsAllowed: true}})'
                 if mode == "files"
-                else 'app.chooseFolder({withPrompt: "导入所选文件夹及子文件夹中的 PDF 和 PPTX", '
+                else 'app.chooseFolder({withPrompt: "导入所选文件夹及子文件夹中的学习资料（PDF/PPTX/MD/Word/TXT/Notebook 等）", '
                 'multipleSelectionsAllowed: true})'
             )
             picker_script = f"""
@@ -3605,21 +4349,8 @@ def create_app() -> FastAPI:
         ):
             raise HTTPException(status_code=400, detail=OBSIDIAN_REQUIRED_DETAIL)
 
-        raw_name = Path((file.filename or "upload.pdf").replace("\\", "/")).name or "upload.pdf"
-        ext = Path(raw_name).suffix.lower()
-        if ext not in {".pdf", ".pptx"}:
-            raise HTTPException(
-                status_code=400,
-                detail="仅支持上传 PDF (.pdf) 或 PowerPoint (.pptx) 文件",
-            )
-
         content = await file.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="上传的文件为空")
-        if ext == ".pdf" and not content.lstrip().startswith(b"%PDF"):
-            raise HTTPException(status_code=400, detail="文件内容不是有效的 PDF 文档")
-        if ext == ".pptx" and content[:4] not in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
-            raise HTTPException(status_code=400, detail="文件内容不是有效的 PPTX 课件文件")
+        raw_name, ext = _validate_material_upload(file.filename, content)
 
         raw_kind = (source_kind or "auto").strip().lower()
         if raw_kind not in ("auto", "slides", "single_chapter", "textbook"):
@@ -3820,14 +4551,20 @@ def create_app() -> FastAPI:
                 materials = await asyncio.to_thread(_folder_materials, candidate)
                 for path in materials:
                     seen_paths.setdefault(Path(path), None)
-            elif candidate.is_file() and candidate.suffix.lower() in {".pdf", ".pptx"}:
+            elif candidate.is_file() and candidate.suffix.lower() in SUPPORTED_SOURCE_EXTENSIONS:
                 seen_paths.setdefault(candidate, None)
             else:
-                raise HTTPException(status_code=400, detail=f"请选择 PDF、PPTX 或文件夹：{raw_p}")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"暂不支持该文件格式（支持 {SUPPORTED_FORMATS_LABEL} 或文件夹）：{raw_p}",
+                )
 
         validated_paths = list(seen_paths)
         if not validated_paths:
-            raise HTTPException(status_code=400, detail="所选路径及子文件夹中没有可读取的 PDF 或 PPTX")
+            raise HTTPException(
+                status_code=400,
+                detail=f"所选路径及子文件夹中没有可读取的学习资料（支持 {SUPPORTED_FORMATS_LABEL}）",
+            )
 
         paths = get_paths()
         resolved_chunk_pages = max(1, payload.chunk_pages)

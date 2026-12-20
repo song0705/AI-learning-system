@@ -30,7 +30,7 @@
   - 自动匹配 `stem_math`（数理推导类）、`cs_engineering`（计算机与工程类）、`concept_memory`（概念记忆类）三套专用模板。
 - **ChatGPT + Obsidian Canvas 分屏工作台**：
   - **左侧导航**：未连接 Obsidian 前显示清晰的直连引导卡；连接后点击「资料 → 添加」可在 macOS 上浏览目录并选择文件，点击「添加」旁的下拉箭头可导入整个文件夹或混选文件和文件夹，也可粘贴本地路径。递归查找 PDF、PPTX，按路径去重后软链接导入，不复制原件。支持自动识别资料形态，按学科折叠书架（单篇 PPT/讲义简洁单行展示，整本教材可展开章节树）。
-  - **右侧 Canvas 画布**：原生渲染 YAML Frontmatter、KaTeX 公式、Mermaid 框架图、Obsidian Callout 折叠自测闪卡、`[[双链]]`、`![[assets/...]]` 插图，支持源码编辑、原书页对照与 **「在 Obsidian 中打开」** 一键唤起。
+  - **右侧 Canvas 画布**：原生渲染 YAML Frontmatter、KaTeX 公式、Mermaid 框架图、**交互式算法动态演示（` ```algo-viz `）**（内置 15 类算法预设 + 通用数组/矩阵/树/图/栈队列声明式追踪，支持「逐步/按阶段」、同步代码高亮、原下标开关、累计手算表与全屏播放）、Obsidian Callout 折叠自测闪卡、`[[双链]]`、`![[assets/...]]` 插图，支持源码编辑、原书页对照与 **「在 Obsidian 中打开」** 一键唤起。
 
 ---
 

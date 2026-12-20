@@ -20,7 +20,6 @@ import {
   ScanText,
   Scissors,
   Sigma,
-  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
@@ -892,7 +891,7 @@ updated: ${today}
           aria-label="原页来源切换"
           value={activeSourceId}
           onChange={(e) => setActiveSourceId(e.target.value)}
-          className="max-w-[132px] truncate rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#334155] transition focus:border-[#0284C7] focus:outline-none dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-200 dark:focus:border-sky-400"
+          className="max-w-[132px] truncate rounded-md border border-line bg-paper px-2 py-0.5 text-[11px] font-medium text-ink-2 transition focus:border-accent focus:outline-none"
         >
           <option value="main">
             {sourceKind === 'slides' ? '主课件' : '主教材'}
@@ -912,11 +911,11 @@ updated: ${today}
               void onSplitSupplement(book.slug, activeSupplement.supplement_id)
             }
             title={`将「${activeSupplement.file_name || activeSupplement.title}」拆出为独立笔记`}
-            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[#E2E8F0] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#475569] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] disabled:cursor-wait disabled:opacity-50 dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-300 dark:hover:border-sky-800 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-line bg-panel px-1.5 py-0.5 text-[11px] font-medium text-ink-2 transition hover:border-line-strong hover:bg-selected hover:text-accent disabled:cursor-wait disabled:opacity-50"
           >
             {splittingSupplementKey ===
             `${book.slug}:${activeSupplement.supplement_id}` ? (
-              <Loader2 className="h-3 w-3 animate-spin text-[#0284C7] dark:text-sky-400" />
+              <Loader2 className="h-3 w-3 animate-spin text-accent" />
             ) : (
               <Scissors className="h-3 w-3" />
             )}
@@ -934,7 +933,7 @@ updated: ${today}
           e.preventDefault();
           handleJumpToPage();
         }}
-        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] text-[#475569] dark:text-slate-300"
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] text-ink-2"
       >
         <span>第</span>
         <input
@@ -969,27 +968,27 @@ updated: ${today}
             }
           }}
           aria-label="跳转页码"
-          className="w-10 rounded-md border border-[#DCE4EE] bg-[#F8FAFC] px-1 py-0.5 text-center text-[11.5px] font-medium tabular-nums text-[#0F172A] transition focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7]/15 dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-100 dark:focus:border-sky-400"
+          className="w-10 rounded-md border border-line bg-paper px-1 py-0.5 text-center text-[11.5px] font-medium tabular-nums text-ink transition focus:border-accent focus:bg-panel focus:outline-none focus:ring-2 focus:ring-accent/15"
         />
-        <span className="tabular-nums text-[#64748B] dark:text-slate-400">
+        <span className="tabular-nums text-ink-2">
           / {pageList.length} 页
         </span>
       </form>
     ) : (
-      <span className="truncate text-[11.5px] text-[#94A3B8] dark:text-slate-500">
+      <span className="truncate text-[11.5px] text-ink-3">
         暂无原页
       </span>
     );
 
   const renderZoomControls = () =>
     hasAnyPageImage ? (
-      <div className="inline-flex items-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-slate-700/80 dark:bg-[#131C2E]">
+      <div className="inline-flex items-center rounded-md border border-line bg-paper p-0.5">
         <button
           type="button"
           onClick={() => setZoom((z) => Math.max(60, z - 15))}
           title="缩小"
           aria-label="缩小原件"
-          className="rounded p-0.5 text-[#64748B] transition hover:bg-white hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          className="rounded p-0.5 text-ink-2 transition hover:bg-panel hover:text-ink"
         >
           <ZoomOut className="h-3 w-3" />
         </button>
@@ -997,7 +996,7 @@ updated: ${today}
           type="button"
           onClick={() => setZoom(100)}
           title="重置缩放为 100%"
-          className="min-w-[36px] rounded px-1 py-0.5 text-[11px] font-medium tabular-nums text-[#334155] transition hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800"
+          className="min-w-[36px] rounded px-1 py-0.5 text-[11px] font-medium tabular-nums text-ink-2 transition hover:bg-panel"
         >
           {zoom}%
         </button>
@@ -1006,7 +1005,7 @@ updated: ${today}
           onClick={() => setZoom((z) => Math.min(200, z + 15))}
           title="放大"
           aria-label="放大原件"
-          className="rounded p-0.5 text-[#64748B] transition hover:bg-white hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          className="rounded p-0.5 text-ink-2 transition hover:bg-panel hover:text-ink"
         >
           <ZoomIn className="h-3 w-3" />
         </button>
@@ -1037,22 +1036,22 @@ updated: ${today}
                 width: `${zoom}%`,
                 maxWidth: zoom <= 100 ? (isSplit ? '100%' : '960px') : 'none',
               }}
-              className="shrink-0 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#11192B]"
+              className="shrink-0 overflow-hidden rounded-md border border-line bg-panel"
             >
               {/* Quiet Card Mini Header */}
-              <div className="flex items-center justify-between gap-2 border-b border-[#EDF1F5] bg-[#FAFBFD] px-3 py-1.5 text-[11px] dark:border-slate-800 dark:bg-[#0D1525]">
+              <div className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3 py-1.5 text-[11px]">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="font-semibold tabular-nums text-[#334155] dark:text-slate-200">
+                  <span className="font-semibold tabular-nums text-ink-2">
                     {viewerIsSlides ? `Slide ${p.page}` : `第 ${p.page} 页`}
                   </span>
                   {p.hasFormulas && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] dark:bg-slate-800 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
                       <Sigma className="h-2.5 w-2.5" />
                       公式
                     </span>
                   )}
                   {p.isScanned && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] dark:bg-slate-800 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
                       <ScanText className="h-2.5 w-2.5" />
                       OCR
                     </span>
@@ -1066,8 +1065,8 @@ updated: ${today}
                     aria-expanded={isRawTextOpen}
                     className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition ${
                       isRawTextOpen
-                        ? 'bg-[#EBF5FF] text-[#0284C7] dark:bg-sky-950/60 dark:text-sky-300'
-                        : 'text-[#64748B] hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                        ? 'bg-selected text-accent'
+                        : 'text-ink-2 hover:bg-line/60 hover:text-ink'
                     }`}
                   >
                     {isRawTextOpen ? '收起文本' : '提取文本'}
@@ -1090,10 +1089,10 @@ updated: ${today}
                     loading="lazy"
                     decoding="async"
                     onLoad={() => handleSlideImageLoad(idx)}
-                    className="block h-auto min-h-[100px] w-full bg-white object-contain"
+                    className="block h-auto min-h-[100px] w-full bg-panel object-contain"
                   />
                   {isRawTextOpen && hasExtractedText && (
-                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap border-t border-[#EDF1F5] bg-[#FAFBFD] px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-[#334155] dark:border-slate-800 dark:bg-[#0D1525] dark:text-slate-300">
+                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap border-t border-line bg-paper px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-ink-2">
                       {[
                         p.text,
                         p.ocrText
@@ -1105,8 +1104,29 @@ updated: ${today}
                     </pre>
                   )}
                 </>
+              ) : /\.(md|markdown|docx|ipynb|html?|csv|tex|rst)$/i.test(
+                  activeSupplement?.file_name || book?.file_name || ''
+                ) ? (
+                <div className="px-4 py-3 text-[13px]">
+                  <ObsidianMarkdown
+                    markdown={
+                      [
+                        p.text,
+                        p.ocrText
+                          ? `\n\n---\n\n${p.ocrText}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n') || '（本节暂无提取文本）'
+                    }
+                    bookSlug={book?.slug}
+                    isDark={isDark}
+                    showFrontmatter={false}
+                    compact
+                  />
+                </div>
               ) : (
-                <pre className="whitespace-pre-wrap px-3.5 py-3 font-sans text-xs leading-relaxed text-[#334155] dark:text-slate-200">
+                <pre className="whitespace-pre-wrap px-3.5 py-3 font-sans text-xs leading-relaxed text-ink-2">
                   {[
                     p.text,
                     p.ocrText
@@ -1122,7 +1142,7 @@ updated: ${today}
         })}
       </div>
     ) : (
-      <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-[#64748B] dark:text-slate-400">
+      <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-ink-2">
         <BookOpen className="mb-2 h-7 w-7 opacity-40" />
         <p className="font-medium">
           {activeSupplement
@@ -1134,24 +1154,24 @@ updated: ${today}
 
   const renderEmptyNotePlaceholder = () => (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-6 py-8 text-center">
-      <FileText className="mb-3 h-7 w-7 text-[#CBD5E1] dark:text-slate-600" />
-      <p className="text-sm font-medium text-[#475569] dark:text-slate-300">
+      <FileText className="mb-3 h-7 w-7 text-ink-3" />
+      <p className="text-sm font-medium text-ink-2">
         尚未生成笔记
       </p>
       {exactObsidianPath && (
         <p
           title={exactObsidianPath}
-          className="mt-1.5 max-w-full truncate font-mono text-[11px] text-[#94A3B8] dark:text-slate-500"
+          className="mt-1.5 max-w-full truncate font-mono text-[11px] text-ink-3"
         >
           {exactObsidianPath}
         </p>
       )}
-      <p className="mt-3 text-xs text-[#64748B] dark:text-slate-400">
+      <p className="mt-3 text-xs text-ink-2">
         {chatCollapsed && onExpandChat ? (
           <button
             type="button"
             onClick={onExpandChat}
-            className="font-medium text-[#0284C7] underline-offset-4 transition hover:text-[#0369A1] hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            className="font-medium text-accent underline-offset-4 transition hover:text-accent hover:underline"
           >
             展开 AI 对话栏让 AI 生成
           </button>
@@ -1162,7 +1182,7 @@ updated: ${today}
         <button
           type="button"
           onClick={handleStartManualNote}
-          className="font-medium text-[#0284C7] underline-offset-4 transition hover:text-[#0369A1] hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+          className="font-medium text-accent underline-offset-4 transition hover:text-accent hover:underline"
         >
           手动编写
         </button>
@@ -1173,13 +1193,13 @@ updated: ${today}
   return (
     <section
       style={style}
-      className={`flex h-full min-w-[360px] flex-1 flex-col overflow-hidden bg-white dark:bg-[#0F172A]${
-        chatCollapsed ? '' : ' border-r border-[#E5EAF0] dark:border-slate-800'
+      className={`flex h-full min-w-[360px] flex-1 flex-col overflow-hidden bg-panel${
+        chatCollapsed ? '' : 'border-r border-line'
       }`}
     >
       {/* Single 48px Minimalist Toolbar Row */}
       {effectiveViewMode === 'source' && book ? (
-        <header className="relative flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[#E5EAF0] bg-[#FAFBFD] px-3 dark:border-slate-800 dark:bg-[#0D1525]">
+        <header className="relative flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-line bg-paper px-3">
           {/* Left: Optional Expand Sidebar + Source Icon & Title + Optional Supplement Switcher */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {sidebarCollapsed && onExpandSidebar && (
@@ -1188,15 +1208,15 @@ updated: ${today}
                 onClick={onExpandSidebar}
                 title="展开左侧学科目录栏"
                 aria-label="展开侧边栏"
-                className="shrink-0 rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="shrink-0 rounded p-1.5 text-ink-2 transition hover:bg-line/60 hover:text-ink"
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
             )}
-            <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-sky-400" />
+            <BookOpen className="h-3.5 w-3.5 shrink-0 text-accent" />
             <span
               title={sourceDisplayTitle}
-              className="min-w-0 truncate text-[12.5px] font-semibold text-[#0F172A] dark:text-slate-100"
+              className="min-w-0 truncate text-[12.5px] font-semibold text-ink"
             >
               {sourceDisplayTitle}
             </span>
@@ -1213,7 +1233,7 @@ updated: ${today}
                 data-testid="source-open-note-btn"
                 onClick={() => onChangeViewMode('preview')}
                 title="查看已生成的对应复习笔记"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-1 text-xs font-medium text-[#0369A1] transition hover:bg-[#E0F2FE] dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-line-strong bg-selected px-2 py-1 text-xs font-medium text-accent transition hover:bg-selected"
               >
                 <FileText className="h-3.5 w-3.5 shrink-0" />
                 <span>笔记</span>
@@ -1224,9 +1244,9 @@ updated: ${today}
                 type="button"
                 onClick={onExpandChat}
                 data-testid="expand-chat-pane"
-                title="展开 AI 对话栏"
+                title="展开 AI 对话栏 (Cmd/Ctrl + J)"
                 aria-label="展开 AI 对话栏"
-                className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="rounded p-1.5 text-ink-2 transition hover:bg-line/60 hover:text-ink"
               >
                 <PanelRightOpen className="h-4 w-4" />
               </button>
@@ -1234,28 +1254,28 @@ updated: ${today}
           </div>
         </header>
       ) : (
-      <header className="note-toolbar relative z-30 flex h-12 min-w-0 shrink-0 items-center justify-between gap-1.5 border-b border-[#E5EAF0] bg-[#FAFBFD] px-3 dark:border-slate-800 dark:bg-[#0D1525]">
+      <header className="note-toolbar relative z-30 flex h-12 min-w-0 shrink-0 items-center justify-between gap-1.5 border-b border-line bg-paper px-3">
         {/* Left: Optional Expand Sidebar Button (when collapsed) + Compact Segmented Control (预览 | 源码 | 对照) */}
         <div className="flex shrink-0 items-center gap-1.5">
           {sidebarCollapsed && onExpandSidebar && (
             <button
               type="button"
               onClick={onExpandSidebar}
-              title="展开左侧学科目录栏"
+              title="展开左侧学科目录栏 (Cmd/Ctrl + B)"
               aria-label="展开侧边栏"
-              className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded p-1.5 text-ink-2 transition hover:bg-line/60 hover:text-ink"
             >
               <PanelLeftOpen className="h-4 w-4" />
             </button>
           )}
-          <div className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg bg-[#F1F5F9] p-0.5 text-xs dark:bg-slate-800/90">
+          <div className="inline-flex h-12 shrink-0 items-stretch gap-4 whitespace-nowrap text-xs">
           <button
             type="button"
             onClick={() => onChangeViewMode('preview')}
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium transition ${
+            className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
               effectiveViewMode === 'preview'
-                ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-700 dark:text-white'
-                : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
+                ? 'border-accent font-semibold text-ink'
+                : 'border-transparent text-ink-3 hover:text-ink-2'
             }`}
           >
             <Eye className="h-3.5 w-3.5 shrink-0" />
@@ -1264,10 +1284,10 @@ updated: ${today}
           <button
             type="button"
             onClick={() => onChangeViewMode('edit')}
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium transition ${
+            className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
               effectiveViewMode === 'edit'
-                ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-700 dark:text-white'
-                : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
+                ? 'border-accent font-semibold text-ink'
+                : 'border-transparent text-ink-3 hover:text-ink-2'
             }`}
           >
             <Code2 className="h-3.5 w-3.5 shrink-0" />
@@ -1277,10 +1297,10 @@ updated: ${today}
             <button
               type="button"
               onClick={() => onChangeViewMode('compare')}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium transition ${
+              className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
                 effectiveViewMode === 'compare'
-                  ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-700 dark:text-white'
-                  : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
+                  ? 'border-accent font-semibold text-ink'
+                  : 'border-transparent text-ink-3 hover:text-ink-2'
               }`}
             >
               <Columns2 className="h-3.5 w-3.5 shrink-0" />
@@ -1298,7 +1318,7 @@ updated: ${today}
               disabled={isSaving}
               onClick={() => void onSave()}
               title="保存修改 (Cmd/Ctrl + S)"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-[#0284C7] px-2 py-1 text-xs font-medium text-white shadow-sm transition hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-solid px-2 py-1 text-xs font-medium text-solid-fg transition hover:bg-solid-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSaving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1335,16 +1355,16 @@ updated: ${today}
                 title="查看历史快照与一键回滚"
                 aria-label="历史快照"
                 aria-expanded={historyOpen}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   historyOpen
-                    ? 'bg-[#EBF5FF] text-[#0284C7] dark:bg-sky-950/60 dark:text-sky-300'
-                    : 'text-[#475569] hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                    ? 'bg-selected text-accent'
+                    : 'text-ink-2 hover:bg-line/60 hover:text-ink'
                 }`}
               >
                 <History className="h-3.5 w-3.5 shrink-0" />
                 <span className="toolbar-label">历史</span>
                 {snapshots.length > 0 && (
-                  <span className="rounded-full bg-[#EBF5FF] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#0369A1] dark:bg-sky-950/80 dark:text-sky-300">
+                  <span className="font-mono text-[11px] tabular-nums text-ink-3">
                     {snapshots.length}
                   </span>
                 )}
@@ -1354,14 +1374,14 @@ updated: ${today}
                 <div
                   role="dialog"
                   aria-label="笔记历史快照"
-                  className="absolute right-3 top-full z-40 mt-1.5 w-[320px] max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border border-[#DCE4EE] bg-white shadow-lg dark:border-slate-700 dark:bg-[#11192B]"
+                  className="absolute right-3 top-full z-40 mt-1.5 w-[320px] max-w-[calc(100%-1.5rem)] overflow-hidden rounded-md border border-line bg-panel shadow-pop"
                 >
-                  <div className="flex items-center justify-between gap-2 border-b border-[#EDF1F5] bg-[#FAFBFD] px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0D1525]">
+                  <div className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                      <div className="text-xs font-semibold text-ink">
                         历史快照
                       </div>
-                      <div className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-slate-400">
+                      <div className="mt-0.5 truncate text-[10.5px] text-ink-2">
                         改写前自动备份，恢复时也会保留当前版本
                       </div>
                     </div>
@@ -1369,7 +1389,7 @@ updated: ${today}
                       type="button"
                       onClick={() => setHistoryOpen(false)}
                       aria-label="关闭历史快照"
-                      className="rounded-md p-1 text-[#94A3B8] transition hover:bg-slate-100 hover:text-[#475569] dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      className="rounded-md p-1 text-ink-3 transition hover:bg-muted hover:text-ink-2"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1377,38 +1397,38 @@ updated: ${today}
 
                   <div className="max-h-[320px] overflow-y-auto">
                     {isLoadingSnapshots && snapshots.length === 0 ? (
-                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#64748B] dark:text-slate-400">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0284C7] dark:text-sky-400" />
+                      <div className="flex items-center justify-center gap-2 py-8 text-xs text-ink-2">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                         <span>正在加载历史快照…</span>
                       </div>
                     ) : snapshots.length === 0 ? (
                       <div className="px-4 py-8 text-center">
-                        <History className="mx-auto mb-2 h-6 w-6 text-slate-300 dark:text-slate-600" />
-                        <div className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                        <History className="mx-auto mb-2 h-6 w-6 text-ink-3" />
+                        <div className="text-xs font-medium text-ink-2">
                           暂无历史快照
                         </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8] dark:text-slate-500">
+                        <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
                           CLI 改写、自动合并或手动保存更新笔记时将自动记录备份。
                         </p>
                       </div>
                     ) : (
-                      <div className="divide-y divide-[#EDF1F5] dark:divide-slate-800">
+                      <div className="divide-y divide-line">
                         {snapshots.map((snap) => {
                           const reasonLabel = formatSnapshotReason(snap.reason);
                           const isRestoring = rollingBackSnapshotId === snap.snapshot_id;
                           return (
                             <div
                               key={snap.snapshot_id}
-                              className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 transition hover:bg-[#FAFBFD] dark:hover:bg-[#0D1525]/70"
+                              className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 transition hover:bg-paper"
                             >
                               <div className="min-w-0 flex-1">
                                 <div
                                   title={reasonLabel}
-                                  className="truncate text-xs font-medium text-[#0F172A] dark:text-slate-100"
+                                  className="truncate text-xs font-medium text-ink"
                                 >
                                   {reasonLabel}
                                 </div>
-                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#64748B] dark:text-slate-400">
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-2">
                                   <span className="tabular-nums">
                                     {formatSnapshotTime(snap.created_at)}
                                   </span>
@@ -1419,8 +1439,8 @@ updated: ${today}
                                   <span
                                     className={`rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
                                       snap.delta_chars > 0
-                                        ? 'bg-[#F0F9FF] text-[#0369A1] dark:bg-sky-950/60 dark:text-sky-300'
-                                        : 'bg-slate-100 text-[#475569] dark:bg-slate-800 dark:text-slate-300'
+                                        ? 'bg-selected text-accent'
+                                        : 'bg-muted text-ink-2'
                                     }`}
                                   >
                                     {formatCharDelta(snap.delta_chars)}
@@ -1435,7 +1455,7 @@ updated: ${today}
                                   await onRollbackSnapshot(snap.snapshot_id);
                                   setHistoryOpen(false);
                                 }}
-                                className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-1 text-[11px] font-medium text-[#0369A1] transition hover:bg-[#E0F2FE] disabled:cursor-wait disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                                className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-line-strong bg-selected px-2.5 py-1 text-[11px] font-medium text-accent transition hover:bg-selected disabled:cursor-wait disabled:opacity-50"
                               >
                                 {isRestoring ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -1467,7 +1487,7 @@ updated: ${today}
                   : '在 Obsidian 中打开'
               }
               aria-label="在 Obsidian 中打开"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-slate-200/60 hover:text-[#0284C7] disabled:cursor-not-allowed disabled:opacity-45 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 text-xs font-medium text-ink-2 transition hover:bg-line/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isOpeningObsidian ? (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -1491,10 +1511,10 @@ updated: ${today}
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 aria-expanded={moreMenuOpen}
-                className={`rounded-lg p-1.5 transition ${
+                className={`rounded p-1.5 transition ${
                   moreMenuOpen
-                    ? 'bg-[#EBF5FF] text-[#0284C7] dark:bg-sky-950/60 dark:text-sky-300'
-                    : 'text-[#64748B] hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                    ? 'bg-selected text-accent'
+                    : 'text-ink-2 hover:bg-line/60 hover:text-ink'
                 }`}
               >
                 <MoreHorizontal className="h-4 w-4" />
@@ -1504,7 +1524,7 @@ updated: ${today}
                 <div
                   role="menu"
                   aria-label="画布更多操作"
-                  className="absolute right-3 top-full z-40 mt-1.5 w-52 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border border-[#DCE4EE] bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-[#11192B]"
+                  className="absolute right-3 top-full z-40 mt-1.5 w-52 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-md border border-line bg-panel py-1 shadow-pop"
                 >
                   <button
                     type="button"
@@ -1514,12 +1534,12 @@ updated: ${today}
                       void handleCopyMarkdown();
                       setMoreMenuOpen(false);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-[#334155] transition hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800/70"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-ink-2 transition hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {copiedMd ? (
-                      <Check className="h-3.5 w-3.5 text-[#0284C7] dark:text-sky-400" />
+                      <Check className="h-3.5 w-3.5 text-accent" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5 text-[#64748B] dark:text-slate-400" />
+                      <Copy className="h-3.5 w-3.5 text-ink-2" />
                     )}
                     <span>{copiedMd ? '已复制 Markdown' : '复制 Markdown'}</span>
                   </button>
@@ -1533,11 +1553,11 @@ updated: ${today}
                         setMoreMenuOpen(false);
                         void onSyncObsidian();
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-[#334155] transition hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800/70"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-ink-2 transition hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RefreshCw
-                        className={`h-3.5 w-3.5 text-[#64748B] dark:text-slate-400 ${
-                          isSyncingObsidian ? 'animate-spin text-[#0284C7]' : ''
+                        className={`h-3.5 w-3.5 text-ink-2  ${
+                          isSyncingObsidian ? 'animate-spin text-accent' : ''
                         }`}
                       />
                       <span>刷新 MOC / 同步 Obsidian</span>
@@ -1553,11 +1573,11 @@ updated: ${today}
                         setMoreMenuOpen(false);
                         void onRebuildMoc();
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-[#334155] transition hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800/70"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-ink-2 transition hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RefreshCw
-                        className={`h-3.5 w-3.5 text-[#64748B] dark:text-slate-400 ${
-                          isRebuildingMoc ? 'animate-spin text-[#0284C7]' : ''
+                        className={`h-3.5 w-3.5 text-ink-2  ${
+                          isRebuildingMoc ? 'animate-spin text-accent' : ''
                         }`}
                       />
                       <span>刷新单书 MOC</span>
@@ -1573,9 +1593,9 @@ updated: ${today}
               type="button"
               onClick={onExpandChat}
               data-testid="expand-chat-pane"
-              title="展开 AI 对话栏"
+              title="展开 AI 对话栏 (Cmd/Ctrl + J)"
               aria-label="展开 AI 对话栏"
-              className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-200/60 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="rounded p-1.5 text-ink-2 transition hover:bg-line/60 hover:text-ink"
             >
               <PanelRightOpen className="h-4 w-4" />
             </button>
@@ -1590,17 +1610,17 @@ updated: ${today}
           key="empty"
           className="flex flex-1 flex-col items-center justify-center p-8 text-center"
         >
-          <BookOpen className="mb-3 h-7 w-7 text-[#CBD5E1] dark:text-slate-600" />
-          <p className="text-sm font-medium text-[#475569] dark:text-slate-300">
+          <BookOpen className="mb-3 h-7 w-7 text-ink-3" />
+          <p className="text-sm font-medium text-ink-2">
             Obsidian 复习笔记画布
           </p>
-          <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#94A3B8] dark:text-slate-500">
+          <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-ink-3">
             在左侧选择学科或课件即可实时预览与编辑笔记。
           </p>
         </div>
       ) : selectedSubject && !book && !note ? (
-        <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-slate-500">
-          {!subjectLoadFailed && <Loader2 className="h-4 w-4 animate-spin text-sky-500" />}
+        <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-ink-2">
+          {!subjectLoadFailed && <Loader2 className="h-4 w-4 animate-spin text-accent" />}
           {subjectLoadFailed
             ? '目录加载失败，点击学科重试或直接选择左侧笔记'
             : `正在读取「${selectedSubject}」目录…`}
@@ -1612,7 +1632,7 @@ updated: ${today}
           ref={slideStreamRef}
           data-testid="canvas-source-viewer"
           aria-label="原件竖向连续浏览区"
-          className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#F7F9FB] dark:bg-[#0B1120]"
+          className="min-h-0 min-w-0 flex-1 overflow-auto bg-paper"
         >
           {renderSlideStream(false)}
         </div>
@@ -1620,15 +1640,15 @@ updated: ${today}
         /* Source Editor Mode (Clean, Zero Extra Toolbar Stack) */
         <div
           key="edit"
-          className="flex flex-1 flex-col overflow-hidden bg-white dark:bg-[#0F172A]"
+          className="flex flex-1 flex-col overflow-hidden bg-panel"
         >
           {exactObsidianPath && (
-            <div className="flex shrink-0 items-center justify-between gap-2 px-6 pt-3 pb-1 text-[11px] font-mono text-[#94A3B8] dark:text-slate-500">
+            <div className="flex shrink-0 items-center justify-between gap-2 px-6 pt-3 pb-1 text-[11px] font-mono text-ink-3">
               <span title={exactObsidianPath} className="truncate">
                 {exactObsidianPath}
               </span>
               {isDirty && (
-                <span className="shrink-0 font-sans text-[#0284C7] dark:text-sky-400">
+                <span className="shrink-0 font-sans text-accent">
                   未保存 · ⌘S
                 </span>
               )}
@@ -1653,14 +1673,14 @@ updated: ${today}
             }}
             spellCheck={false}
             placeholder="在此编写 Obsidian Markdown 复习笔记（支持 YAML Frontmatter、LaTeX 公式、Mermaid 与 Callout）..."
-            className="flex-1 resize-none bg-transparent px-6 py-3 font-mono text-[13.5px] leading-7 text-[#1E293B] focus:outline-none dark:text-slate-200"
+            className="flex-1 resize-none bg-transparent px-6 py-3 font-mono text-[13.5px] leading-7 text-ink focus:outline-none"
           />
         </div>
       ) : effectiveViewMode === 'compare' && book ? (
         /* Vertical Continuous Original PDF/Slide Comparator Mode */
         <div key="compare" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Compact 36px Control Bar (Single Clean Row, Zero Overflow) */}
-          <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[#E5EAF0] bg-white px-3 text-xs dark:border-slate-800 dark:bg-[#0D1525]">
+          <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 text-xs">
             {/* Left: Optional Supplement Source Switcher + Compact Page Jumper */}
             <div className="flex min-w-0 items-center gap-2">
               {renderSupplementSwitcher()}
@@ -1674,7 +1694,7 @@ updated: ${today}
               <div
                 role="tablist"
                 aria-label="对照布局切换"
-                className="inline-flex items-center rounded-md bg-[#F1F5F9] p-0.5 text-[11px] dark:bg-slate-800/90"
+                className="inline-flex items-center rounded-md bg-muted p-0.5 text-[11px]"
               >
                 <button
                   type="button"
@@ -1683,8 +1703,8 @@ updated: ${today}
                   onClick={() => setCompareLayout('split')}
                   className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
                     compareLayout === 'split'
-                      ? 'bg-white text-[#0284C7] shadow-sm dark:bg-slate-700 dark:text-sky-300'
-                      : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
+                      ? 'bg-panel text-accent'
+                      : 'text-ink-2 hover:text-ink'
                   }`}
                 >
                   左右对照
@@ -1696,8 +1716,8 @@ updated: ${today}
                   onClick={() => setCompareLayout('source_only')}
                   className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
                     compareLayout === 'source_only'
-                      ? 'bg-white text-[#0284C7] shadow-sm dark:bg-slate-700 dark:text-sky-300'
-                      : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
+                      ? 'bg-panel text-accent'
+                      : 'text-ink-2 hover:text-ink'
                   }`}
                 >
                   仅看原件
@@ -1722,8 +1742,8 @@ updated: ${today}
               }
               className={
                 compareLayout === 'source_only'
-                  ? 'min-h-0 min-w-0 flex-1 overflow-auto bg-[#F7F9FB] dark:bg-[#0B1120]'
-                  : 'min-h-0 min-w-0 overflow-auto bg-[#F7F9FB] dark:bg-[#0B1120]'
+                  ? 'min-h-0 min-w-0 flex-1 overflow-auto bg-paper'
+                  : 'min-h-0 min-w-0 overflow-auto bg-paper'
               }
             >
               {renderSlideStream(compareLayout === 'split')}
@@ -1758,15 +1778,15 @@ updated: ${today}
                   <span
                     className={`h-full transition-colors ${
                       isDraggingCompareSplit
-                        ? 'w-[2px] bg-[#0284C7] dark:bg-sky-400'
-                        : 'w-px bg-[#E2E8F0] group-hover:w-[2px] group-hover:bg-[#0284C7] group-focus-visible:w-[2px] group-focus-visible:bg-[#0284C7] dark:bg-slate-800 dark:group-hover:bg-sky-400 dark:group-focus-visible:bg-sky-400'
+                        ? 'w-[2px] bg-accent'
+                        : 'w-px bg-line group-hover:w-[2px] group-hover:bg-accent group-focus-visible:w-[2px] group-focus-visible:bg-accent'
                     }`}
                   />
                   <span
                     className={`pointer-events-none absolute h-8 w-[3px] rounded-full transition-colors ${
                       isDraggingCompareSplit
-                        ? 'bg-[#0284C7] dark:bg-sky-400'
-                        : 'bg-[#CBD5E1] group-hover:bg-[#0284C7] group-focus-visible:bg-[#0284C7] dark:bg-slate-600 dark:group-hover:bg-sky-400 dark:group-focus-visible:bg-sky-400'
+                        ? 'bg-accent'
+                        : 'bg-line-strong group-hover:bg-accent group-focus-visible:bg-accent'
                     }`}
                   />
                 </div>
@@ -1775,15 +1795,15 @@ updated: ${today}
                   ref={previewWrapRef}
                   aria-label="对照笔记预览区"
                   style={{ flex: `${1 - compareLeftRatio} 1 0%` }}
-                  className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto bg-white [scrollbar-gutter:stable] dark:bg-[#0F172A]"
+                  className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto bg-panel [scrollbar-gutter:stable]"
                 >
                   <div className="h-full px-4 py-4 lg:px-5">
                     {draftContent.trim() ? (
-                      <div className="mx-auto max-w-3xl pb-12">
+                      <div className="note-reading-col mx-auto pb-12">
                         {exactObsidianPath && (
                           <div
                             title={exactObsidianPath}
-                            className="mb-3 truncate font-mono text-[11px] text-[#94A3B8] dark:text-slate-500"
+                            className="mb-3 truncate font-mono text-[11px] text-ink-3"
                           >
                             {exactObsidianPath}
                           </div>
@@ -1814,14 +1834,14 @@ updated: ${today}
           className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-7 py-5 [scrollbar-gutter:stable] lg:px-10"
         >
           {draftContent.trim() ? (
-            <div className="mx-auto max-w-3xl pb-16">
+            <div className="note-reading-col mx-auto pb-16">
               {exactObsidianPath && (
-                <div className="mb-3 flex items-center gap-2 text-[11px] font-mono text-[#94A3B8] dark:text-slate-500">
+                <div className="mb-3 flex items-center gap-2 text-[11px] font-mono text-ink-3">
                   <span title={exactObsidianPath} className="truncate">
                     {exactObsidianPath}
                   </span>
                   {justReloaded && (
-                    <span className="shrink-0 font-sans text-[#0284C7] dark:text-sky-400">
+                    <span className="shrink-0 font-sans text-accent">
                       · 已热刷新
                     </span>
                   )}
@@ -1859,10 +1879,9 @@ updated: ${today}
               setFloatingSel(null);
               window.getSelection()?.removeAllRanges();
             }}
-            className="fixed z-40 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#0284C7] px-3.5 py-1.5 text-xs font-semibold text-white shadow-md ring-1 ring-sky-200/40 transition-colors hover:bg-[#0369A1] dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+            className="fixed z-40 inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-solid px-3 py-1.5 text-xs font-medium text-solid-fg shadow-pop transition-colors hover:bg-solid-hover"
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>向 AI 追问选中内容</span>
+            <span>追问选中内容</span>
           </button>,
           document.body
         )}

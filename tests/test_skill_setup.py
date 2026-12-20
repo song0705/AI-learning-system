@@ -18,6 +18,12 @@ def test_skill_and_agent_entry_files_exist() -> None:
     note_template = (
         root / ".agents" / "skills" / "pdf-review-notes" / "references" / "note-template.md"
     )
+    interactive_diagrams = (
+        root / ".agents" / "skills" / "pdf-review-notes" / "references" / "interactive-diagrams.md"
+    )
+    db_subject = (
+        root / ".agents" / "skills" / "pdf-review-notes" / "references" / "subjects" / "database.md"
+    )
     cli_ref = root / ".agents" / "skills" / "pdf-review-notes" / "references" / "cli-reference.md"
     claude_skill = root / ".claude" / "skills" / "pdf-review-notes"
 
@@ -25,6 +31,8 @@ def test_skill_and_agent_entry_files_exist() -> None:
         skill_md,
         adaptive_modes,
         note_template,
+        interactive_diagrams,
+        db_subject,
         cli_ref,
         root / "AGENTS.md",
         root / "CLAUDE.md",
@@ -38,15 +46,15 @@ def test_skill_and_agent_entry_files_exist() -> None:
     assert (claude_skill / "SKILL.md").exists(), "Claude skill link does not resolve to SKILL.md"
     assert (claude_skill / "SKILL.md").resolve() == skill_md.resolve()
     assert (claude_skill / "references" / "adaptive-modes.md").resolve() == adaptive_modes.resolve()
+    assert (claude_skill / "references" / "subjects" / "database.md").resolve() == db_subject.resolve()
 
     adaptive_text = adaptive_modes.read_text(encoding="utf-8")
     for mode_name in ("slides", "single_chapter", "textbook", "Append & Merge"):
         assert mode_name in adaptive_text, f"Missing mode `{mode_name}` in adaptive-modes.md"
     assert "模式 4" in adaptive_text
     assert "> [!warning] 补充考点" in adaptive_text
-    assert "正文零页码干扰" in adaptive_text
+    assert "note-template.md" in adaptive_text
     assert "## 引用资料" in adaptive_text
-    assert "知识点总结框架" in adaptive_text
     assert "精确 `(Slide N)` 溯源" not in adaptive_text
     assert "Why（动机痛点）→ What" not in adaptive_text
     assert "模块过渡句" not in adaptive_text
@@ -55,11 +63,54 @@ def test_skill_and_agent_entry_files_exist() -> None:
     assert "name: pdf-review-notes" in skill_text
     assert "uv run study" in skill_text
     assert "adaptive-modes.md" in skill_text
+    assert "note-template.md" in skill_text
+    assert "interactive-diagrams.md" in skill_text
+    assert "subjects/database.md" in skill_text
+    assert "PPT 没讲的不写" in skill_text
     assert "study append" in skill_text
     assert "study rollback" in skill_text
-    assert "知识点总结框架" in skill_text
     assert "Why（动机痛点）→ What" not in skill_text
     assert "模块过渡句" not in skill_text
+
+    # Single source of truth: note-template.md holds full writing & code standards
+    note_tpl_text = note_template.read_text(encoding="utf-8")
+    for key in (
+        "PPT 没讲的不写",
+        "知识点总结框架",
+        "一题一义",
+        "禁止自造术语",
+        "5–10 行",
+        "> [!example]- 完整可运行代码",
+        "正文零页码干扰",
+        "## 引用资料",
+    ):
+        assert key in note_tpl_text, f"Missing `{key}` in note-template.md"
+    # Course-specific database/Java patches must stay out of global docs
+    for leaked_patch in ("Chen 记法", "全体候选码", "不把基数藏在关系定义中", "方法签名"):
+        assert leaked_patch not in note_tpl_text, f"Subject patch `{leaked_patch}` leaked into note-template.md"
+        assert leaked_patch not in skill_text, f"Subject patch `{leaked_patch}` leaked into SKILL.md"
+
+    db_text = db_subject.read_text(encoding="utf-8")
+    for db_term in ("Chen 记法", "全体候选码", "基数、度分别列项", "位置下标"):
+        assert db_term in db_text, f"Missing `{db_term}` in subjects/database.md"
+
+    viz_text = interactive_diagrams.read_text(encoding="utf-8")
+    for viz_term in (
+        "320–450px",
+        "480px",
+        "1–2 行",
+        "左右分栏横排",
+        "坐标固定",
+        "平滑过渡",
+        "每步只变一处",
+        "4 种语义色",
+        "正确写法 / 错误写法",
+        "union_find",
+        "heap_sort",
+        "floyd_warshall",
+        "shortest_path_compare",
+    ):
+        assert viz_term in viz_text, f"Missing `{viz_term}` in interactive-diagrams.md"
 
     cli_ref_text = cli_ref.read_text(encoding="utf-8")
     for cmd_doc in ("study append", "study history", "study rollback"):
@@ -119,7 +170,8 @@ def test_discipline_templates_exist_and_include_user_notes_block() -> None:
         assert "## 个人批注与错题补充" in text, f"Missing handwritten notes heading in {tpl_path}"
         assert "<!-- user-notes:start -->" in text, f"Missing user-notes:start in {tpl_path}"
         assert "<!-- user-notes:end -->" in text, f"Missing user-notes:end in {tpl_path}"
-        assert "知识点总结框架" in text, f"Missing outline framework rule in {tpl_path}"
+        assert "note-template.md" in text, f"Missing single-source link to note-template.md in {tpl_path}"
+        assert "非核心拓展" not in text, f"Contradictory non-core extension block left in {tpl_path}"
         assert "Why（动机痛点）→ What" not in text, f"Leftover essay narrative in {tpl_path}"
         assert "模块过渡句" not in text, f"Leftover transition directive in {tpl_path}"
 

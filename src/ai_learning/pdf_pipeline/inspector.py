@@ -316,10 +316,18 @@ def inspect_pdf(
     if not resolved.exists():
         raise FileNotFoundError(f"Material file not found: {resolved}")
 
-    if resolved.suffix.lower() == ".pptx":
+    suffix = resolved.suffix.lower()
+    if suffix == ".pptx":
         from .pptx_extractor import inspect_pptx
 
         return inspect_pptx(resolved, source_kind=source_kind)
+
+    from .formats import is_document_or_image_extension
+
+    if is_document_or_image_extension(suffix):
+        from .doc_extractor import inspect_document
+
+        return inspect_document(resolved, source_kind=source_kind)
 
     with fitz.open(resolved) as doc:
         meta = doc.metadata or {}

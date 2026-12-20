@@ -140,10 +140,10 @@ def test_upload_validation_rejects_invalid_files(
 
     non_pdf = client.post(
         "/api/books/upload",
-        files={"file": ("notes.txt", b"hello world", "text/plain")},
+        files={"file": ("malware.exe", b"MZ\x90\x00", "application/octet-stream")},
     )
     assert non_pdf.status_code == 400
-    assert "PDF" in non_pdf.json()["detail"] or "PPT" in non_pdf.json()["detail"]
+    assert "暂不支持格式" in non_pdf.json()["detail"]
 
     empty_pdf = client.post(
         "/api/books/upload",

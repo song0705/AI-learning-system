@@ -140,28 +140,28 @@ export function NoteOutline({ preview, editor, markdown }: {
     <div ref={root}>
       <button ref={toggle} type="button" aria-expanded={open} aria-label="笔记大纲" title="笔记大纲"
         onClick={() => { setQuery(''); setOpen(!open); }}
-        className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200/60 aria-expanded:bg-sky-100 aria-expanded:text-sky-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-expanded:bg-sky-950 dark:aria-expanded:text-sky-300">
-        <ListTree className="h-4 w-4" />大纲
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 text-xs font-medium text-ink-2 hover:bg-line/60 aria-expanded:bg-selected aria-expanded:text-accent">
+        <ListTree className="h-4 w-4 shrink-0" /><span className="toolbar-label">大纲</span>
       </button>
       {open && (
-        <nav aria-label="笔记大纲" className="absolute right-3 top-full z-40 mt-1.5 w-80 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-[#11192B]">
-          <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2.5 text-xs text-slate-400 dark:border-slate-700">
+        <nav aria-label="笔记大纲" className="absolute right-3 top-full z-40 mt-1.5 w-80 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-md border border-line bg-panel shadow-pop">
+          <div className="flex items-center gap-2 border-b border-line px-3 py-2.5 text-xs text-ink-3">
             <Search className="h-4 w-4" />
             <input autoFocus aria-label="搜索标题" placeholder="搜索标题" value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing && matches.length) jump(matches[0].item);
               }}
-              className="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none dark:text-slate-100" />
+              className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none" />
             <span>{matches.length} 项</span>
           </div>
           <div ref={listRef} className="max-h-[min(60vh,30rem)] overflow-y-auto overscroll-contain p-1.5">
-            {!matches.length && <p className="p-4 text-center text-xs text-slate-500">{headings.length ? '没有匹配的标题' : '当前笔记暂无标题'}</p>}
+            {!matches.length && <p className="p-4 text-center text-xs text-ink-2">{headings.length ? '没有匹配的标题' : '当前笔记暂无标题'}</p>}
             {matches.map(({ item, index }) => (
               <button key={index} type="button" aria-current={index === active ? 'location' : undefined}
                 title={item.title} onClick={() => jump(item)}
                 style={{ paddingLeft: 10 + (item.level - base) * 14 }}
-                className={`block w-full truncate rounded-md py-1.5 pr-2 text-left text-[13px] text-slate-600 hover:bg-slate-100 aria-[current]:bg-sky-50 aria-[current]:text-sky-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:aria-[current]:bg-sky-950 dark:aria-[current]:text-sky-300 ${item.level <= 2 ? 'font-semibold' : ''}`}>
+                className={`block w-full truncate rounded-md py-1.5 pr-2 text-left text-[13px] text-ink-2 hover:bg-muted aria-[current]:bg-sky-50 aria-[current]:text-sky-700   dark:aria-[current]:bg-sky-950 dark:aria-[current]:text-sky-300 ${item.level <= 2 ? 'font-semibold' : ''}`}>
                 {item.title}
               </button>
             ))}

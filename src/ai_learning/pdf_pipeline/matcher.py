@@ -539,6 +539,18 @@ def _extract_lightweight_preview(file_path: Path, explicit_title: str = "") -> _
                         head_chunks.append("\n".join(parts))
             except Exception:
                 pass
+        else:
+            from .formats import is_document_or_image_extension
+
+            if is_document_or_image_extension(suffix):
+                try:
+                    from .doc_extractor import extract_document_preview_text
+
+                    preview = extract_document_preview_text(resolved, max_chars=8000)
+                    if preview.strip():
+                        head_chunks.append(preview.strip())
+                except Exception:
+                    pass
 
     head_text = "\n\n".join(head_chunks)
     clean_explicit = (explicit_title or "").strip()

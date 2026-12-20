@@ -6,11 +6,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelJob,
   cancelThreadChat,
+  clearSubjectMemory,
   recallTurn,
   connectObsidian,
+  createSourceFolder,
   createSubject,
+  createSubjectFolder,
+  createSubjectNote,
   createThread,
   deleteBook,
+  deleteSourceFolder,
+  deleteSubjectConcept,
+  deleteSubjectFolder,
+  deleteSubjectNote,
   deleteThread,
   fetchAvailableClis,
   fetchBooks,
@@ -20,23 +28,31 @@ import {
   fetchNote,
   fetchNoteSnapshots,
   fetchObsidianStatus,
+  fetchSubjectMemory,
   fetchSubjectNote,
   fetchSubjects,
   fetchTaxonomy,
   fetchThread,
   fetchThreads,
   linkBooksBatch,
-  mergeBooks,
+  moveBookSourceFolder,
+  moveSubjectNote,
   openNoteInObsidian,
   rebuildMoc,
+  renameSourceFolder,
+  renameSubjectFolder,
+  resolveSubjectReviewItem,
   rollbackNoteSnapshot,
   saveNoteContent,
   saveSubjectNote,
+  saveThreadAnswer,
   splitBookSupplement,
   streamThreadChat,
   syncBookToObsidian,
   updateBookTaxonomy,
   updateConfig,
+  updateThreadMode,
+  updateThreadPhase,
 } from './api';
 import { CanvasPane, type CanvasViewMode } from './components/CanvasPane';
 import { ChatPane, getContextRefKey } from './components/ChatPane';
@@ -57,17 +73,21 @@ import type {
   FsChangeEvent,
   JobRecord,
   LiveCliTrace,
-  MergeBooksPayload,
   NoteDocument,
   ObsidianConnectPayload,
   ObsidianStatus,
   OcrMode,
+  ParsedLearnPlan,
+  PersistedQuestionAnswer,
   PublicConfig,
   SnapshotMeta,
   StandaloneNoteItem,
   SubjectDirectory,
+  SubjectLearnerMemory,
   TaxonomyConfig,
+  TeachPhase,
   ThreadMeta,
+  ThreadMode,
   ToastItem,
   UploadSourceKind,
 } from './types';
@@ -78,6 +98,7 @@ import {
   lookupModelOptionLabel,
   resolveDriverModel,
 } from './utils/cliModels';
+import { formatPlanNodeFocusMessage } from './utils/learnHarness';
 import {
   DEFAULT_TAXONOMY,
   compareNaturalChinese,
@@ -87,6 +108,14 @@ import {
   mergeSubjectSuggestions,
   normalizeSubject,
 } from './utils/taxonomy';
+import {
+  ACTIVE_THREAD_MAP_STORAGE_KEY,
+  LEGACY_ACTIVE_THREAD_STORAGE_KEY,
+  normalizeThreadSubject,
+  pickThreadForSubject,
+  readThreadMap,
+  updateThreadMap,
+} from './utils/threadScope';
 
 function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -145,7 +174,7 @@ function mergeToolEvent(list: CliToolEvent[], incoming: CliToolEvent): CliToolEv
 const SIDEBAR_WIDTH_STORAGE_KEY = 'study.layout.sidebarWidth';
 const CANVAS_CHAT_RATIO_STORAGE_KEY = 'study.layout.canvasChatRatio';
 const CHAT_COLLAPSED_STORAGE_KEY = 'study.layout.chatCollapsed';
-const ACTIVE_THREAD_ID_STORAGE_KEY = 'study.layout.activeThreadId';
+const CHAT_MAXIMIZED_STORAGE_KEY = 'study.layout.chatMaximized';
 const SIDEBAR_DEFAULT_WIDTH = 256;
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 440;
@@ -242,6 +271,9 @@ export default function App() {
   const [chatCollapsed, setChatCollapsed] = useState<boolean>(() =>
     readStoredBoolean(CHAT_COLLAPSED_STORAGE_KEY, false)
   );
+  const [chatMaximized, setChatMaximized] = useState<boolean>(() =>
+    readStoredBoolean(CHAT_MAXIMIZED_STORAGE_KEY, false)
+  );
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1440
   );
@@ -265,8 +297,19 @@ export default function App() {
   const [obsidianStatus, setObsidianStatus] = useState<ObsidianStatus | null>(null);
   const [clis, setClis] = useState<CliDriverInfo[]>([]);
   const [selectedCli, setSelectedCli] = useState<string>('manual');
+  const selectedCliRef = useRef<string>('manual');
+  const applySelectedCli = useCallback((id: string) => {
+    selectedCliRef.current = id;
+    setSelectedCli(id);
+  }, []);
   const [cliModels, setCliModels] = useState<Record<string, string>>({});
   const [detectingClis, setDetectingClis] = useState(true);
+  const detectingClisRef = useRef(true);
+  const cliDiscoveryRef = useRef<Promise<Awaited<ReturnType<typeof fetchAvailableClis>> | null> | null>(null);
+  const applyDetectingClis = useCallback((flag: boolean) => {
+    detectingClisRef.current = flag;
+    setDetectingClis(flag);
+  }, []);
   const cliChoiceRevision = useRef(0);
   const [isRefreshingClis, setIsRefreshingClis] = useState(false);
   const [taxonomy, setTaxonomy] = useState<TaxonomyConfig>(DEFAULT_TAXONOMY);
@@ -300,6 +343,13 @@ export default function App() {
   const [attachActiveContext, setAttachActiveContext] = useState(false);
   const [extraRefs, setExtraRefs] = useState<ExtraContextRef[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [threadMode, setThreadMode] = useState<ThreadMode>('chat');
+  const [threadTeachPhase, setThreadTeachPhase] = useState<TeachPhase>('probing');
+  const [threadLearningPlan, setThreadLearningPlan] = useState<ParsedLearnPlan | null>(null);
+  const [subjectMemory, setSubjectMemory] = useState<SubjectLearnerMemory | null>(null);
+  const [threadQuestionAnswers, setThreadQuestionAnswers] = useState<
+    Record<string, PersistedQuestionAnswer>
+  >({});
   const [streamingText, setStreamingText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [liveTrace, setLiveTrace] = useState<LiveCliTrace | null>(null);
@@ -314,7 +364,6 @@ export default function App() {
   const [isSyncingObsidian, setIsSyncingObsidian] = useState(false);
   const [isConnectingObsidian, setIsConnectingObsidian] = useState(false);
   const [isOpeningObsidian, setIsOpeningObsidian] = useState(false);
-  const [isMergingBooks, setIsMergingBooks] = useState(false);
   const [splittingSupplementKey, setSplittingSupplementKey] = useState<string | null>(
     null
   );
@@ -323,6 +372,10 @@ export default function App() {
   const [justReloaded, setJustReloaded] = useState(false);
 
   const activeThreadIdRef = useRef<string | null>(null);
+  const activeThreadMapRef = useRef<Record<string, string>>(
+    readThreadMap(readStoredString(ACTIVE_THREAD_MAP_STORAGE_KEY))
+  );
+  const threadsRef = useRef<ThreadMeta[]>([]);
   // Each SSE connection owns its transcript, including the interval before the first token.
   const runs = useRef(new Map<string, {
     controller: AbortController;
@@ -347,6 +400,10 @@ export default function App() {
   useEffect(() => {
     activeThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
+
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
 
   // Latest active state ref for SSE handler & async callbacks
   const latestRef = useRef({
@@ -402,6 +459,56 @@ export default function App() {
     }
   }, [isDark]);
 
+  // Sync reading typography preferences (font, size, width) onto <html>
+  useEffect(() => {
+    const applyBodyFont = (value: string | null | undefined) => {
+      document.documentElement.dataset.bodyFont = value === 'serif' ? 'serif' : 'sans';
+    };
+    const applyProseSize = (value: string | null | undefined) => {
+      document.documentElement.dataset.proseSize =
+        value === 'sm' || value === 'lg' ? value : 'md';
+    };
+    const applyProseWidth = (value: string | null | undefined) => {
+      document.documentElement.dataset.proseWidth =
+        value === 'narrow' || value === 'wide' ? value : 'standard';
+    };
+    try {
+      applyBodyFont(localStorage.getItem('study.ui.bodyFont.v2'));
+      applyProseSize(localStorage.getItem('study.ui.proseSize'));
+      applyProseWidth(localStorage.getItem('study.ui.proseWidth'));
+    } catch {
+      applyBodyFont('sans');
+      applyProseSize('md');
+      applyProseWidth('standard');
+    }
+    const onBodyFontChange = (event: Event) => {
+      applyBodyFont((event as CustomEvent<string>).detail);
+    };
+    const onProseSizeChange = (event: Event) => {
+      applyProseSize((event as CustomEvent<string>).detail);
+    };
+    const onProseWidthChange = (event: Event) => {
+      applyProseWidth((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener('study:body-font', onBodyFontChange);
+    window.addEventListener('study:prose-size', onProseSizeChange);
+    window.addEventListener('study:prose-width', onProseWidthChange);
+    return () => {
+      window.removeEventListener('study:body-font', onBodyFontChange);
+      window.removeEventListener('study:prose-size', onProseSizeChange);
+      window.removeEventListener('study:prose-width', onProseWidthChange);
+    };
+  }, []);
+
+  const updateChatMaximized = useCallback((next: boolean) => {
+    setChatMaximized(next);
+    try {
+      localStorage.setItem(CHAT_MAXIMIZED_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const updateChatCollapsed = useCallback((next: boolean) => {
     setChatCollapsed(next);
     try {
@@ -409,7 +516,86 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-  }, []);
+    if (next) {
+      updateChatMaximized(false);
+    }
+  }, [updateChatMaximized]);
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K focus chat, Cmd/Ctrl+B toggle sidebar, Cmd/Ctrl+J toggle AI pane, Cmd/Ctrl+Shift+M toggle maximize AI pane
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+
+      // Cmd/Ctrl+Shift+M toggles AI pane maximize (works even inside inputs)
+      if (e.shiftKey && key === 'm') {
+        e.preventDefault();
+        setChatCollapsed(false);
+        try {
+          localStorage.setItem(CHAT_COLLAPSED_STORAGE_KEY, 'false');
+        } catch {
+          // ignore storage errors
+        }
+        setChatMaximized((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem(CHAT_MAXIMIZED_STORAGE_KEY, String(next));
+          } catch {
+            // ignore storage errors
+          }
+          return next;
+        });
+        return;
+      }
+
+      if (e.shiftKey) return;
+      if (key !== 'k' && key !== 'b' && key !== 'j') return;
+
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+
+      if (key === 'k') {
+        e.preventDefault();
+        updateChatCollapsed(false);
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('study:focus-chat-input'));
+        });
+        return;
+      }
+
+      if (isEditable) return;
+
+      if (key === 'b') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (key === 'j') {
+        e.preventDefault();
+        setChatCollapsed((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem(CHAT_COLLAPSED_STORAGE_KEY, String(next));
+          } catch {
+            // ignore storage errors
+          }
+          if (next) {
+            setChatMaximized(false);
+            try {
+              localStorage.setItem(CHAT_MAXIMIZED_STORAGE_KEY, 'false');
+            } catch {
+              // ignore storage errors
+            }
+          }
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [updateChatCollapsed]);
 
   const pushToast = useCallback(
     (type: ToastItem['type'], title: string, description?: string) => {
@@ -425,6 +611,23 @@ export default function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const handleResetLayout = useCallback(() => {
+    setSidebarOpen(true);
+    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+    setCanvasChatRatio(CANVAS_CHAT_DEFAULT_RATIO);
+    setChatCollapsed(false);
+    setChatMaximized(false);
+    try {
+      localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      localStorage.removeItem(CANVAS_CHAT_RATIO_STORAGE_KEY);
+      localStorage.removeItem(CHAT_COLLAPSED_STORAGE_KEY);
+      localStorage.removeItem(CHAT_MAXIMIZED_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    pushToast('success', '已恢复默认布局', '侧边栏宽度与画布/对话分栏比例已重置');
+  }, [pushToast]);
 
   const flashReloaded = useCallback(() => {
     setJustReloaded(true);
@@ -527,25 +730,30 @@ export default function App() {
     setJobs(next);
   }, []);
 
-  const persistActiveThreadId = useCallback((id: string | null) => {
-    activeThreadIdRef.current = id;
-    setActiveThreadId(id);
-    try {
-      if (id) {
-        localStorage.setItem(ACTIVE_THREAD_ID_STORAGE_KEY, id);
-      } else {
-        localStorage.removeItem(ACTIVE_THREAD_ID_STORAGE_KEY);
+  const persistActiveThreadId = useCallback(
+    (id: string | null, subjectOverride?: string | null) => {
+      activeThreadIdRef.current = id;
+      setActiveThreadId(id);
+      const scopeSubject =
+        subjectOverride !== undefined ? subjectOverride : latestRef.current.selectedSubject;
+      const nextMap = updateThreadMap(activeThreadMapRef.current, scopeSubject, id);
+      activeThreadMapRef.current = nextMap;
+      try {
+        localStorage.setItem(ACTIVE_THREAD_MAP_STORAGE_KEY, JSON.stringify(nextMap));
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+    },
+    []
+  );
 
   const upsertThreadMeta = useCallback((incoming: ThreadMeta) => {
     const cleanMeta: ThreadMeta = {
       id: incoming.id,
       title: incoming.title || '新对话',
       subject: incoming.subject || '',
+      mode: incoming.mode ?? 'chat',
+      plan_summary: incoming.plan_summary ?? null,
       message_count: incoming.message_count ?? 0,
       last_cli: incoming.last_cli || '',
       last_model_label: incoming.last_model_label || '',
@@ -657,9 +865,97 @@ export default function App() {
     [pushToast]
   );
 
+  const switchThreadViewForSubject = useCallback(
+    async (subjectName: string) => {
+      const seq = ++threadLoadSeqRef.current;
+      const currentThreads = threadsRef.current;
+      const matched = pickThreadForSubject(
+        activeThreadMapRef.current,
+        subjectName,
+        currentThreads
+      );
+
+      setAttachActiveContext(false);
+      setExtraRefs([]);
+      setSelectedText('');
+
+      if (!matched) {
+        setIsLoadingThread(false);
+        activeThreadIdRef.current = null;
+        setActiveThreadId(null);
+        setChatMessages([]);
+        setStreamingText('');
+        setLiveTrace(null);
+        setIsStreaming(false);
+        setThreadMode('chat');
+        setThreadLearningPlan(null);
+        setThreadQuestionAnswers({});
+        return;
+      }
+
+      if (matched.id === activeThreadIdRef.current) {
+        return;
+      }
+
+      activeThreadIdRef.current = matched.id;
+      setActiveThreadId(matched.id);
+      setThreadMode(matched.mode ?? 'chat');
+      setThreadLearningPlan(null);
+      setThreadQuestionAnswers({});
+      const run = runs.current.get(matched.id);
+      setChatMessages(run?.messages ?? failedTurns.current.get(matched.id) ?? []);
+      setStreamingText(run?.text ?? '');
+      setLiveTrace(run?.trace ?? null);
+      setIsStreaming(!!run);
+
+      if (run || failedTurns.current.has(matched.id)) {
+        setIsLoadingThread(false);
+        void fetchThread(matched.id)
+          .then((record) => {
+            if (seq !== threadLoadSeqRef.current) return;
+            setThreadMode(record.mode ?? 'chat');
+            setThreadLearningPlan(record.learning_plan ?? null);
+            setThreadQuestionAnswers(record.question_answers ?? {});
+            upsertThreadMeta(record);
+          })
+          .catch(() => {});
+        return;
+      }
+
+      setIsLoadingThread(true);
+      try {
+        const record = await fetchThread(matched.id);
+        if (seq !== threadLoadSeqRef.current) return;
+        setChatMessages(record.messages || []);
+        setThreadMode(record.mode ?? 'chat');
+        setThreadLearningPlan(record.learning_plan ?? null);
+        setThreadQuestionAnswers(record.question_answers ?? {});
+        upsertThreadMeta(record);
+      } catch {
+        if (seq !== threadLoadSeqRef.current) return;
+        persistActiveThreadId(null, subjectName);
+        setChatMessages([]);
+        setThreadMode('chat');
+        setThreadLearningPlan(null);
+        setThreadQuestionAnswers({});
+      } finally {
+        if (seq === threadLoadSeqRef.current) setIsLoadingThread(false);
+      }
+    },
+    [persistActiveThreadId, upsertThreadMeta]
+  );
+
   const loadSubject = useCallback(
-    async (subjectName: string, knownSubjects?: SubjectDirectory[]) => {
+    async (
+      subjectName: string,
+      knownSubjects?: SubjectDirectory[],
+      options?: { keepThread?: boolean }
+    ) => {
       if (latestRef.current.isDirty && !window.confirm('切换笔记会丢弃未保存的修改，继续吗？')) return;
+      const isSwitchingSubject =
+        !options?.keepThread &&
+        normalizeThreadSubject(subjectName) !==
+          normalizeThreadSubject(latestRef.current.selectedSubject);
       const seq = ++docLoadSeqRef.current;
       subjectRequest.current?.abort();
       const controller = new AbortController();
@@ -680,6 +976,9 @@ export default function App() {
         prev === 'compare' || prev === 'source' ? 'preview' : prev
       );
       draftRevision.current++;
+      if (isSwitchingSubject) {
+        void switchThreadViewForSubject(subjectName);
+      }
       try {
         const list = knownSubjects ?? latestRef.current.subjects;
         const dir = list.find((s) => s.name === subjectName) ?? null;
@@ -776,6 +1075,7 @@ export default function App() {
     // making the canvas or conversation history wait for installed tools.
     const choiceAtStart = cliChoiceRevision.current;
     const discovery = fetchAvailableClis(false).catch(() => null);
+    cliDiscoveryRef.current = discovery;
     const bootstrap = async () => {
       try {
         const [
@@ -796,6 +1096,15 @@ export default function App() {
         if (cancelled) return;
 
         setConfig(cfg);
+        // Optimistically show the saved CLI immediately instead of flashing "手动复制" while probing binaries
+        const preferredCfgCli = (cfg.default_cli_agent || '').trim();
+        if (
+          cliChoiceRevision.current === choiceAtStart &&
+          preferredCfgCli &&
+          preferredCfgCli !== 'auto'
+        ) {
+          applySelectedCli(preferredCfgCli);
+        }
         setTaxonomy(taxCfg);
         setSubjects(subjectList);
         setBooks(bookList);
@@ -805,52 +1114,48 @@ export default function App() {
         setCliModels(cfg.cli_models ?? {});
         void discovery.then((result) => {
           if (cancelled) return;
-          setDetectingClis(false);
+          applyDetectingClis(false);
           if (!result) return;
           if (modelUpdateSeqRef.current === 0) {
             setClis(result.clis ?? []);
             setCliModels({ ...cfg.cli_models, ...result.cli_models });
           }
           if (cliChoiceRevision.current === choiceAtStart) {
-            setSelectedCli(resolvePreferredCli(
-              result.clis ?? [], result.default_cli || cfg.default_cli_agent, cfg.llm_configured
-            ));
+            const preferred = result.default_cli || cfg.default_cli_agent;
+            const resolved = resolvePreferredCli(
+              result.clis ?? [],
+              preferred,
+              cfg.llm_configured
+            );
+            applySelectedCli(resolved);
+            if (
+              preferredCfgCli &&
+              preferredCfgCli !== 'auto' &&
+              preferredCfgCli !== 'manual' &&
+              resolved !== preferredCfgCli
+            ) {
+              const targetLabel = getPillCliLabelById(preferredCfgCli, preferredCfgCli);
+              const fallbackLabel = getPillCliLabelById(resolved, resolved);
+              pushToast(
+                'error',
+                `未检测到 ${targetLabel}`,
+                `已临时切换为 ${fallbackLabel}，可在右上角重新选择`
+              );
+            }
           }
         });
 
-        // 1. Independently restore active conversation thread (or start in clean fresh draft state)
+        // 1. Determine initial Center Canvas document & subject first so thread scope matches it
         const sortedThreads = sortThreadsDesc(threadList);
+        threadsRef.current = sortedThreads;
         setThreads(sortedThreads);
-        const storedThreadId = readStoredString(ACTIVE_THREAD_ID_STORAGE_KEY);
-        const initialThreadMeta =
-          (storedThreadId && sortedThreads.find((t) => t.id === storedThreadId)) ||
-          sortedThreads[0] ||
-          null;
 
-        const restoreThreadPromise = initialThreadMeta
-          ? fetchThread(initialThreadMeta.id)
-              .then((record) => {
-                if (cancelled || threadLoadSeqRef.current) return;
-                persistActiveThreadId(record.id);
-                setChatMessages(record.messages || []);
-                upsertThreadMeta(record);
-              })
-              .catch(() => {
-                if (cancelled || threadLoadSeqRef.current) return;
-                persistActiveThreadId(null);
-                setChatMessages([]);
-              })
-          : (() => {
-              persistActiveThreadId(null);
-              setChatMessages([]);
-              return Promise.resolve();
-            })();
-
-        // 2. Independently open initial Center Canvas document (never affects active thread)
         let openCanvasPromise: Promise<void> = Promise.resolve();
+        let initialSubjectName = '';
         const location = resolveLocation(readStoredString(LOCATION_KEY), subjectList, bookList);
         if (location) {
           const { name } = location.subject;
+          initialSubjectName = name;
           setSelectedSubject(name);
           if (location.kind === 'chapter') {
             openCanvasPromise = loadChapter(
@@ -859,7 +1164,7 @@ export default function App() {
           } else if (location.kind === 'note') {
             openCanvasPromise = loadStandaloneNote(name, location.note);
           } else {
-            openCanvasPromise = loadSubject(name, subjectList);
+            openCanvasPromise = loadSubject(name, subjectList, { keepThread: true });
           }
         } else if (bookList.length > 0) {
           const sortedBooks = [...bookList].sort((a, b) =>
@@ -872,6 +1177,7 @@ export default function App() {
             sortedBooks.find((b) => b.notes_completed > 0) ?? sortedBooks[0];
           const preferredChapter =
             firstBook.chapters.find((c) => c.has_note) ?? firstBook.chapters[0];
+          initialSubjectName = normalizeSubject(firstBook.subject);
           if (preferredChapter) {
             openCanvasPromise = loadChapter(
               firstBook.slug,
@@ -882,17 +1188,63 @@ export default function App() {
                 : 'source'
             );
           } else {
-            setSelectedSubject(normalizeSubject(firstBook.subject));
+            setSelectedSubject(initialSubjectName);
             setActiveBookSlug(firstBook.slug);
           }
         } else if (subjectList.length > 0) {
-          openCanvasPromise = loadSubject(subjectList[0].name, subjectList);
+          initialSubjectName = subjectList[0].name;
+          openCanvasPromise = loadSubject(subjectList[0].name, subjectList, { keepThread: true });
         }
+
+        // 2. Restore active conversation thread strictly matching the initial subject (migrate legacy key once)
+        const legacyThreadId = readStoredString(LEGACY_ACTIVE_THREAD_STORAGE_KEY);
+        if (legacyThreadId) {
+          try {
+            localStorage.removeItem(LEGACY_ACTIVE_THREAD_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        const initialThreadMeta = pickThreadForSubject(
+          activeThreadMapRef.current,
+          initialSubjectName,
+          sortedThreads,
+          legacyThreadId
+        );
+
+        const restoreThreadPromise = initialThreadMeta
+          ? fetchThread(initialThreadMeta.id)
+              .then((record) => {
+                if (cancelled || threadLoadSeqRef.current) return;
+                persistActiveThreadId(record.id, record.subject || initialSubjectName);
+                setChatMessages(record.messages || []);
+                setThreadMode(record.mode ?? 'chat');
+                setThreadLearningPlan(record.learning_plan ?? null);
+                setThreadQuestionAnswers(record.question_answers ?? {});
+                upsertThreadMeta(record);
+              })
+              .catch(() => {
+                if (cancelled || threadLoadSeqRef.current) return;
+                persistActiveThreadId(null, initialSubjectName);
+                setChatMessages([]);
+                setThreadMode('chat');
+                setThreadLearningPlan(null);
+                setThreadQuestionAnswers({});
+              })
+          : (() => {
+              activeThreadIdRef.current = null;
+              setActiveThreadId(null);
+              setChatMessages([]);
+              setThreadMode('chat');
+              setThreadLearningPlan(null);
+              setThreadQuestionAnswers({});
+              return Promise.resolve();
+            })();
 
         await Promise.all([restoreThreadPromise, openCanvasPromise]);
       } catch (err) {
         if (!cancelled) {
-          setDetectingClis(false);
+          applyDetectingClis(false);
           pushToast(
             'error',
             '连接后端服务失败',
@@ -1321,6 +1673,429 @@ export default function App() {
     }
   };
 
+  const handleCreateFolder = async (
+    subjectName: string,
+    folderPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await createSubjectFolder(subjectName, folderPath);
+      setSubjects(res.subjects);
+      pushToast('success', `已新建文件夹「${res.folder.path}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '新建文件夹失败',
+        err instanceof Error ? err.message : '无法创建目录'
+      );
+      return false;
+    }
+  };
+
+  const handleRenameFolder = async (
+    subjectName: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await renameSubjectFolder(subjectName, oldPath, newPath);
+      setSubjects(res.subjects);
+      if (
+        selectedSubject === subjectName &&
+        activeStandaloneNote &&
+        activeStandaloneNote.filename.startsWith(`${oldPath}/`)
+      ) {
+        const nextFilename = `${newPath}${activeStandaloneNote.filename.slice(oldPath.length)}`;
+        const subj = res.subjects.find((s) => s.name === subjectName);
+        const matched = subj?.standalone_notes.find((n) => n.filename === nextFilename);
+        if (matched) {
+          void loadStandaloneNote(subjectName, matched);
+        }
+      }
+      pushToast('success', `已重命名为「${res.folder.new_path}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '重命名文件夹失败',
+        err instanceof Error ? err.message : '无法重命名目录'
+      );
+      return false;
+    }
+  };
+
+  const handleDeleteFolder = async (
+    subjectName: string,
+    folderPath: string,
+    recursive: boolean
+  ): Promise<boolean> => {
+    try {
+      const res = await deleteSubjectFolder(subjectName, folderPath, recursive);
+      setSubjects(res.subjects);
+      if (
+        selectedSubject === subjectName &&
+        activeStandaloneNote &&
+        (activeStandaloneNote.filename === folderPath ||
+          activeStandaloneNote.filename.startsWith(`${folderPath}/`))
+      ) {
+        void loadSubject(subjectName, res.subjects, { keepThread: true });
+      }
+      pushToast(
+        'success',
+        `已删除文件夹「${res.result.deleted}」`,
+        res.result.removed_notes > 0
+          ? `同时移除了其中的 ${res.result.removed_notes} 篇笔记`
+          : undefined
+      );
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '删除文件夹失败',
+        err instanceof Error ? err.message : '无法删除目录'
+      );
+      return false;
+    }
+  };
+
+  const handleCreateNote = async (
+    subjectName: string,
+    notePath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await createSubjectNote(subjectName, notePath);
+      setSubjects(res.subjects);
+      const subj = res.subjects.find((s) => s.name === subjectName);
+      const matched = subj?.standalone_notes.find((n) => n.filename === res.note.filename);
+      if (matched) {
+        updateChatMaximized(false);
+        void loadStandaloneNote(subjectName, matched);
+      }
+      pushToast('success', `已新建笔记「${res.note.filename}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '新建笔记失败',
+        err instanceof Error ? err.message : '无法创建笔记'
+      );
+      return false;
+    }
+  };
+
+  const handleMoveNote = async (
+    subjectName: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await moveSubjectNote(subjectName, oldPath, newPath);
+      setSubjects(res.subjects);
+      if (
+        selectedSubject === subjectName &&
+        activeStandaloneNote?.filename === oldPath
+      ) {
+        const subj = res.subjects.find((s) => s.name === subjectName);
+        const matched = subj?.standalone_notes.find((n) => n.filename === res.note.filename);
+        if (matched) {
+          void loadStandaloneNote(subjectName, matched);
+        }
+      }
+      pushToast('success', `已移动到「${res.note.filename}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '移动/重命名笔记失败',
+        err instanceof Error ? err.message : '无法移动笔记'
+      );
+      return false;
+    }
+  };
+
+  const handleDeleteNote = async (
+    subjectName: string,
+    notePath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await deleteSubjectNote(subjectName, notePath);
+      setSubjects(res.subjects);
+      if (
+        selectedSubject === subjectName &&
+        activeStandaloneNote?.filename === notePath
+      ) {
+        void loadSubject(subjectName, res.subjects, { keepThread: true });
+      }
+      pushToast('success', `已删除笔记「${res.result.deleted}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '删除笔记失败',
+        err instanceof Error ? err.message : '无法删除笔记'
+      );
+      return false;
+    }
+  };
+
+  const handleMoveNotesToFolder = async (
+    subjectName: string,
+    notePaths: string[],
+    targetFolder: string
+  ): Promise<boolean> => {
+    const cleanTarget = targetFolder.replace(/^\/+|\/+$/g, '');
+    const toMove = notePaths.filter((p) => {
+      const idx = p.lastIndexOf('/');
+      const parent = idx >= 0 ? p.slice(0, idx) : '';
+      return parent !== cleanTarget;
+    });
+    if (toMove.length === 0) return true;
+    if (toMove.length === 1) {
+      const src = toMove[0];
+      const base = src.includes('/') ? src.slice(src.lastIndexOf('/') + 1) : src;
+      return handleMoveNote(
+        subjectName,
+        src,
+        cleanTarget ? `${cleanTarget}/${base}` : base
+      );
+    }
+
+    let movedCount = 0;
+    let lastSubjects: SubjectDirectory[] | null = null;
+    let movedActiveNewPath: string | null = null;
+    let lastError = '';
+
+    for (const src of toMove) {
+      const base = src.includes('/') ? src.slice(src.lastIndexOf('/') + 1) : src;
+      const dst = cleanTarget ? `${cleanTarget}/${base}` : base;
+      try {
+        const res = await moveSubjectNote(subjectName, src, dst);
+        lastSubjects = res.subjects;
+        movedCount += 1;
+        if (
+          selectedSubject === subjectName &&
+          activeStandaloneNote?.filename === src
+        ) {
+          movedActiveNewPath = res.note.filename;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : '部分笔记移动失败';
+      }
+    }
+
+    if (lastSubjects) {
+      setSubjects(lastSubjects);
+      if (movedActiveNewPath) {
+        const subj = lastSubjects.find((s) => s.name === subjectName);
+        const matched = subj?.standalone_notes.find(
+          (n) => n.filename === movedActiveNewPath
+        );
+        if (matched) {
+          void loadStandaloneNote(subjectName, matched);
+        }
+      }
+    }
+
+    if (movedCount > 0) {
+      pushToast(
+        'success',
+        cleanTarget
+          ? `已将 ${movedCount} 篇笔记移入「${cleanTarget}」`
+          : `已将 ${movedCount} 篇笔记移回根目录`,
+        movedCount < toMove.length && lastError ? lastError : undefined
+      );
+      return true;
+    }
+    pushToast('error', '批量移动笔记失败', lastError || '无法移动所选笔记');
+    return false;
+  };
+
+  const handleDeleteNotes = async (
+    subjectName: string,
+    notePaths: string[]
+  ): Promise<boolean> => {
+    if (notePaths.length === 0) return false;
+    if (notePaths.length === 1) {
+      return handleDeleteNote(subjectName, notePaths[0]);
+    }
+    let deletedCount = 0;
+    let lastSubjects: SubjectDirectory[] | null = null;
+    let deletedActive = false;
+    let lastError = '';
+
+    for (const notePath of notePaths) {
+      try {
+        const res = await deleteSubjectNote(subjectName, notePath);
+        lastSubjects = res.subjects;
+        deletedCount += 1;
+        if (
+          selectedSubject === subjectName &&
+          activeStandaloneNote?.filename === notePath
+        ) {
+          deletedActive = true;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : '部分笔记删除失败';
+      }
+    }
+
+    if (lastSubjects) {
+      setSubjects(lastSubjects);
+      if (deletedActive) {
+        void loadSubject(subjectName, lastSubjects, { keepThread: true });
+      }
+    }
+
+    if (deletedCount > 0) {
+      pushToast(
+        'success',
+        `已删除 ${deletedCount} 篇笔记`,
+        deletedCount < notePaths.length && lastError ? lastError : undefined
+      );
+      return true;
+    }
+    pushToast('error', '批量删除笔记失败', lastError || '无法删除所选笔记');
+    return false;
+  };
+
+  const handleCreateSourceFolder = async (
+    subjectName: string,
+    folderPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await createSourceFolder(subjectName, folderPath);
+      setSubjects(res.subjects);
+      pushToast('success', `已新建资料文件夹「${res.folder.path}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '新建资料文件夹失败',
+        err instanceof Error ? err.message : '无法创建目录'
+      );
+      return false;
+    }
+  };
+
+  const handleRenameSourceFolder = async (
+    subjectName: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await renameSourceFolder(subjectName, oldPath, newPath);
+      setSubjects(res.subjects);
+      setBooks(res.books);
+      pushToast('success', `资料文件夹已重命名为「${res.folder.new_path}」`);
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '重命名资料文件夹失败',
+        err instanceof Error ? err.message : '无法重命名目录'
+      );
+      return false;
+    }
+  };
+
+  const handleDeleteSourceFolder = async (
+    subjectName: string,
+    folderPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await deleteSourceFolder(subjectName, folderPath);
+      setSubjects(res.subjects);
+      setBooks(res.books);
+      pushToast(
+        'success',
+        `已删除资料文件夹「${res.result.deleted}」`,
+        res.result.lifted_books > 0
+          ? `其中 ${res.result.lifted_books} 份资料已安全移回上级目录`
+          : undefined
+      );
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '删除资料文件夹失败',
+        err instanceof Error ? err.message : '无法删除目录'
+      );
+      return false;
+    }
+  };
+
+  const handleMoveBookToFolder = async (
+    slug: string,
+    folderPath: string
+  ): Promise<boolean> => {
+    try {
+      const res = await moveBookSourceFolder(slug, folderPath);
+      setSubjects(res.subjects);
+      setBooks(res.books);
+      pushToast(
+        'success',
+        res.source_folder
+          ? `已移入资料夹「${res.source_folder}」`
+          : '已移回资料根目录'
+      );
+      return true;
+    } catch (err) {
+      pushToast(
+        'error',
+        '移动资料失败',
+        err instanceof Error ? err.message : '无法移动资料'
+      );
+      return false;
+    }
+  };
+
+  const handleMoveBooksToFolder = async (
+    slugs: string[],
+    folderPath: string
+  ): Promise<boolean> => {
+    const cleanTarget = folderPath.replace(/^\/+|\/+$/g, '');
+    const uniqueSlugs = Array.from(new Set(slugs)).filter((slug) => {
+      const b = books.find((item) => item.slug === slug);
+      return !b || (b.source_folder || '') !== cleanTarget;
+    });
+    if (uniqueSlugs.length === 0) return true;
+    if (uniqueSlugs.length === 1) {
+      return handleMoveBookToFolder(uniqueSlugs[0], cleanTarget);
+    }
+
+    let movedCount = 0;
+    let lastSubjects: SubjectDirectory[] | null = null;
+    let lastBooks: BookSummary[] | null = null;
+    let lastError = '';
+
+    for (const slug of uniqueSlugs) {
+      try {
+        const res = await moveBookSourceFolder(slug, cleanTarget);
+        lastSubjects = res.subjects;
+        lastBooks = res.books;
+        movedCount += 1;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : '部分资料移动失败';
+      }
+    }
+
+    if (lastSubjects) setSubjects(lastSubjects);
+    if (lastBooks) setBooks(lastBooks);
+
+    if (movedCount > 0) {
+      pushToast(
+        'success',
+        cleanTarget
+          ? `已将 ${movedCount} 份资料移入「${cleanTarget}」`
+          : `已将 ${movedCount} 份资料移回根目录`,
+        movedCount < uniqueSlugs.length && lastError ? lastError : undefined
+      );
+      return true;
+    }
+    pushToast('error', '批量移动资料失败', lastError || '无法移动所选资料');
+    return false;
+  };
+
   const handleOpenInObsidian = async () => {
     const filename = activeNote?.filename;
     if (!filename) return;
@@ -1358,8 +2133,8 @@ export default function App() {
 
   const handleSelectCli = (cliId: string) => {
     cliChoiceRevision.current++;
-    setDetectingClis(false);
-    setSelectedCli(cliId);
+    applyDetectingClis(false);
+    applySelectedCli(cliId);
     void updateConfig({ default_cli_agent: cliId })
       .then((updated) => {
         setConfig(updated);
@@ -1575,48 +2350,83 @@ export default function App() {
     }
   };
 
-  const handleMergeBooks = async (payload: MergeBooksPayload): Promise<boolean> => {
-    if (!payload.target_slug || payload.source_slugs.length === 0) return false;
-    if (activeBookSlug && (isDirty || isSaving) &&
-        [payload.target_slug, ...payload.source_slugs].includes(activeBookSlug)) {
-      pushToast('info', '请先保存当前笔记', '保存完成后再合并资料');
-      return false;
-    }
-    setIsMergingBooks(true);
-    try {
-      const res = await mergeBooks(payload);
-      setSubjects(res.subjects);
-      const updatedBooks = await refreshBooks().catch(() =>
-        res.subjects.flatMap((s) => s.books)
-      );
-      void refreshTaxonomy();
-
-      if (res.book.chapters.length > 0) {
-        const firstChapter = res.book.chapters[0];
-        await loadChapter(
-          res.book.slug,
-          firstChapter.chapter_id,
-          updatedBooks,
-          firstChapter.has_note || res.book.notes_completed > 0 ? 'note' : 'source'
-        );
-      } else {
-        setSelectedSubject(normalizeSubject(res.book.subject));
-        setActiveBookSlug(res.book.slug);
-      }
-
-      const mergedCount = 1 + payload.source_slugs.length;
-      pushToast('success', `已合并 ${mergedCount} 份课件为《${res.book.title}》`);
+  const handleDeleteBooks = async (slugs: string[]): Promise<boolean> => {
+    const uniqueSlugs = Array.from(new Set(slugs));
+    if (uniqueSlugs.length === 0) return false;
+    if (uniqueSlugs.length === 1) {
+      await handleDeleteBook(uniqueSlugs[0]);
       return true;
-    } catch (err) {
-      pushToast(
-        'error',
-        '合并资料失败',
-        err instanceof Error ? err.message : '无法合并所选资料'
-      );
-      return false;
-    } finally {
-      setIsMergingBooks(false);
     }
+    if (
+      activeBookSlug &&
+      uniqueSlugs.includes(activeBookSlug) &&
+      (isDirty || isSaving)
+    ) {
+      pushToast('info', '请先保存当前笔记', '保存完成后再移除资料缓存');
+      return false;
+    }
+
+    const firstDeleted = books.find((b) => uniqueSlugs.includes(b.slug));
+    let deletedCount = 0;
+    let lastError = '';
+    for (const slug of uniqueSlugs) {
+      try {
+        await deleteBook(slug, false);
+        deletedCount += 1;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : '部分资料移除失败';
+      }
+    }
+
+    if (deletedCount === 0) {
+      pushToast('error', '批量移除失败', lastError || '操作未成功');
+      return false;
+    }
+
+    const [, nextSubjects] = await Promise.all([
+      refreshBooks(),
+      refreshSubjects(),
+    ]);
+    void refreshTaxonomy();
+    const deletedSet = new Set(uniqueSlugs);
+    setExtraRefs((prev) =>
+      prev.filter((r) => !r.book_slug || !deletedSet.has(r.book_slug))
+    );
+
+    if (
+      latestRef.current.activeBookSlug &&
+      deletedSet.has(latestRef.current.activeBookSlug)
+    ) {
+      const sameSubject = firstDeleted
+        ? nextSubjects.find(
+            (s) => s.name === normalizeSubject(firstDeleted.subject)
+          )
+        : null;
+      if (sameSubject) {
+        await loadSubject(sameSubject.name, nextSubjects);
+      } else if (nextSubjects.length > 0) {
+        await loadSubject(nextSubjects[0].name, nextSubjects);
+      } else {
+        docLoadSeqRef.current += 1;
+        draftRevision.current++;
+        setSelectedSubject(null);
+        setActiveStandaloneNote(null);
+        setActiveBookSlug(null);
+        setActiveChapterId(null);
+        setChapterDetail(null);
+        setActiveNote(null);
+        setDraftContent('');
+      }
+    }
+
+    pushToast(
+      'success',
+      `已移除 ${deletedCount} 份资料缓存`,
+      deletedCount < uniqueSlugs.length && lastError
+        ? lastError
+        : '已保留对应 Markdown 复习笔记文件'
+    );
+    return true;
   };
 
   const handleSplitSupplement = async (
@@ -1820,7 +2630,7 @@ export default function App() {
     if (obsStatus) setObsidianStatus(obsStatus);
     if (clisRes) {
       setClis(clisRes.clis ?? []);
-      setSelectedCli(
+      applySelectedCli(
         resolvePreferredCli(
           clisRes.clis ?? [],
           payload.default_cli_agent || clisRes.default_cli || updated.default_cli_agent,
@@ -1869,14 +2679,29 @@ export default function App() {
       if (threadId === activeThreadIdRef.current && !isLoadingThread) return;
 
       const seq = ++threadLoadSeqRef.current;
+      const meta = threads.find((t) => t.id === threadId);
       setIsLoadingThread(true);
       setAttachActiveContext(false);
       setExtraRefs([]);
       setSelectedText('');
-      persistActiveThreadId(threadId);
+      setThreadMode(meta?.mode ?? 'chat');
+      setThreadLearningPlan(null);
+      setThreadQuestionAnswers({});
+      persistActiveThreadId(threadId, meta?.subject);
       showThread(threadId);
       if (runs.current.has(threadId) || failedTurns.current.has(threadId)) {
         setIsLoadingThread(false);
+        void fetchThread(threadId)
+          .then((record) => {
+            if (seq !== threadLoadSeqRef.current) return;
+            setThreadMode(record.mode ?? 'chat');
+            setThreadLearningPlan(record.learning_plan ?? null);
+            setThreadQuestionAnswers(record.question_answers ?? {});
+            upsertThreadMeta(record);
+          })
+          .catch(() => {
+            // Non-fatal: keep running/failed view responsive
+          });
         return;
       }
 
@@ -1884,6 +2709,9 @@ export default function App() {
         const record = await fetchThread(threadId);
         if (seq !== threadLoadSeqRef.current) return;
         setChatMessages(record.messages || []);
+        setThreadMode(record.mode ?? 'chat');
+        setThreadLearningPlan(record.learning_plan ?? null);
+        setThreadQuestionAnswers(record.question_answers ?? {});
         upsertThreadMeta(record);
       } catch (err) {
         if (seq !== threadLoadSeqRef.current) return;
@@ -1898,7 +2726,7 @@ export default function App() {
         }
       }
     },
-    [isLoadingThread, showThread, persistActiveThreadId, upsertThreadMeta, pushToast]
+    [isLoadingThread, threads, showThread, persistActiveThreadId, upsertThreadMeta, pushToast]
   );
 
   const handleCreateNewThread = useCallback(async () => {
@@ -1916,10 +2744,13 @@ export default function App() {
     try {
       setIsLoadingThread(true);
       const initialSubject = selectedSubject || activeBook?.subject || '';
-      const created = await createThread({ subject: initialSubject });
+      const created = await createThread({ subject: initialSubject, mode: 'chat' });
       upsertThreadMeta(created);
       if (seq !== threadLoadSeqRef.current) return;
-      persistActiveThreadId(created.id);
+      persistActiveThreadId(created.id, created.subject || initialSubject);
+      setThreadMode(created.mode ?? 'chat');
+      setThreadLearningPlan(created.learning_plan ?? null);
+      setThreadQuestionAnswers(created.question_answers ?? {});
       showThread(created.id, created.messages || []);
     } catch (err) {
       pushToast(
@@ -1948,17 +2779,29 @@ export default function App() {
       try {
         await deleteThread(threadId);
         failedTurns.current.delete(threadId);
+        const deletedMeta = threads.find((t) => t.id === threadId);
         const remaining = threads.filter((t) => t.id !== threadId);
         setThreads((prev) => prev.filter((t) => t.id !== threadId));
 
         if (activeThreadIdRef.current === threadId) {
-          if (remaining.length > 0) {
-            await handleSelectThread(remaining[0].id);
+          const targetSubject = normalizeThreadSubject(
+            deletedMeta?.subject || latestRef.current.selectedSubject
+          );
+          const sameSubjectNext = remaining.find(
+            (t) =>
+              normalizeThreadSubject(t.subject) === targetSubject &&
+              (t.message_count ?? 0) > 0
+          );
+          if (sameSubjectNext) {
+            await handleSelectThread(sameSubjectNext.id);
           } else {
             ++threadLoadSeqRef.current;
             setIsLoadingThread(false);
-            persistActiveThreadId(null);
+            persistActiveThreadId(null, targetSubject);
             setChatMessages([]);
+            setThreadMode('chat');
+            setThreadLearningPlan(null);
+            setThreadQuestionAnswers({});
           }
         }
         pushToast('info', '已删除对话');
@@ -2002,9 +2845,15 @@ export default function App() {
       retryErrorId?: string;
       replaceUserId?: string;
       clientMessageId?: string;
+      modeOverride?: ThreadMode;
     }
   ) => {
     if ((recallingThread && recallingThread === activeThreadIdRef.current) || (!activeThreadIdRef.current && creatingDraft) || isLoadingThread || isStreaming || runs.current.has(activeThreadIdRef.current ?? '')) return;
+    let sendCli = selectedCliRef.current;
+    if (detectingClisRef.current && cliDiscoveryRef.current) {
+      await cliDiscoveryRef.current.catch(() => null);
+      sendCli = selectedCliRef.current;
+    }
     let followSeq = docLoadSeqRef.current;
     const seq = ++threadLoadSeqRef.current;
     const clientMessageId = (options?.clientMessageId || '').trim() || `msg_${makeId()}`;
@@ -2053,15 +2902,21 @@ export default function App() {
         return entry;
       });
 
+    const effectiveMode: ThreadMode = options?.modeOverride ?? threadMode;
     // Auto-create a persistent thread on first message if starting from clean draft state
     let targetThreadId = activeThreadIdRef.current;
     if (!targetThreadId) {
       setCreatingDraft(true);
       try {
-        const created = await createThread({ subject: effectiveSubject });
+        const created = await createThread({ subject: effectiveSubject, mode: effectiveMode });
         targetThreadId = created.id;
         upsertThreadMeta(created);
-        if (seq === threadLoadSeqRef.current) persistActiveThreadId(created.id);
+        if (seq === threadLoadSeqRef.current) {
+          persistActiveThreadId(created.id, created.subject || effectiveSubject);
+          setThreadMode(created.mode ?? effectiveMode);
+          setThreadLearningPlan(created.learning_plan ?? null);
+          setThreadQuestionAnswers(created.question_answers ?? {});
+        }
       } catch (err) {
         pushToast(
           'error',
@@ -2084,11 +2939,11 @@ export default function App() {
       created_at: new Date().toISOString(),
     };
 
-    const chosenDriver = clis.find((c) => c.id === selectedCli);
+    const chosenDriver = clis.find((c) => c.id === sendCli);
     const resolvedModel = resolveDriverModel(chosenDriver, cliModels, config);
     const initialCliLabel = chosenDriver
       ? getPillCliLabel(chosenDriver)
-      : getPillCliLabelById(selectedCli, selectedCli);
+      : getPillCliLabelById(sendCli, sendCli);
     const initialModelId = resolvedModel.effectiveModelId;
     const initialModelLabel = resolvedModel.pillLabel;
     const initialDisplayTarget = formatCliWithModel(initialCliLabel, initialModelLabel);
@@ -2119,7 +2974,7 @@ export default function App() {
     })();
 
     const traceAcc: LiveCliTrace = {
-      cli: selectedCli,
+      cli: sendCli,
       label: initialCliLabel,
       model: initialModelId || null,
       modelLabel: initialModelLabel || null,
@@ -2127,7 +2982,7 @@ export default function App() {
       resumed: false,
       phase: 'starting',
       phaseLabel:
-        selectedCli === 'manual'
+        sendCli === 'manual'
           ? '正在生成终端 Skill 协作指令卡…'
           : `正在调用 ${initialDisplayTarget}…`,
       toolEvents: [],
@@ -2139,7 +2994,7 @@ export default function App() {
     const controller = new AbortController();
     const run = {
       controller, messages: optimisticMessages, text: '',
-      trace: selectedCli === 'manual' ? null : { ...traceAcc } as LiveCliTrace | null,
+      trace: sendCli === 'manual' ? null : { ...traceAcc } as LiveCliTrace | null,
     };
     failedTurns.current.delete(targetThreadId);
     runs.current.set(targetThreadId, run);
@@ -2176,12 +3031,12 @@ export default function App() {
       inlineErrorId = errId;
       const runtimeDriver = clis.find((c) => c.id === traceAcc.cli) ?? chosenDriver;
       const errModel =
-        traceAcc.model || (selectedCli !== 'manual' ? initialModelId || undefined : undefined);
+        traceAcc.model || (sendCli !== 'manual' ? initialModelId || undefined : undefined);
       const errModelLabel =
         traceAcc.modelLabel ||
         (errModel
           ? lookupModelOptionLabel(runtimeDriver, errModel)
-          : selectedCli !== 'manual'
+          : sendCli !== 'manual'
           ? initialModelLabel || undefined
           : undefined);
       const errorMessage: ChatMessage = {
@@ -2189,8 +3044,8 @@ export default function App() {
         role: 'assistant',
         content: '',
         error: cleanDetail,
-        cli_agent: selectedCli !== 'manual' ? traceAcc.cli : undefined,
-        cli_label: selectedCli !== 'manual' ? traceAcc.label : undefined,
+        cli_agent: sendCli !== 'manual' ? traceAcc.cli : undefined,
+        cli_label: sendCli !== 'manual' ? traceAcc.label : undefined,
         cli_model: errModel,
         cli_model_label: errModelLabel,
         tool_events:
@@ -2217,15 +3072,15 @@ export default function App() {
       const resolvedMsgModel =
         incoming.cli_model ||
         incoming.model ||
-        (selectedCli !== 'manual' ? traceAcc.model || undefined : undefined);
+        (sendCli !== 'manual' ? traceAcc.model || undefined : undefined);
       const resolvedMsgModelLabel =
         incoming.cli_model_label ||
         incoming.model_label ||
-        (selectedCli !== 'manual' ? traceAcc.modelLabel || undefined : undefined);
+        (sendCli !== 'manual' ? traceAcc.modelLabel || undefined : undefined);
       const enriched: ChatMessage = {
         ...incoming,
-        cli_agent: incoming.cli_agent || (selectedCli !== 'manual' ? traceAcc.cli : undefined),
-        cli_label: incoming.cli_label || (selectedCli !== 'manual' ? traceAcc.label : undefined),
+        cli_agent: incoming.cli_agent || (sendCli !== 'manual' ? traceAcc.cli : undefined),
+        cli_label: incoming.cli_label || (sendCli !== 'manual' ? traceAcc.label : undefined),
         cli_model: resolvedMsgModel,
         cli_model_label: resolvedMsgModelLabel,
         tool_events:
@@ -2258,7 +3113,7 @@ export default function App() {
         {
           message,
           selected_text: currentSelected,
-          cli_agent: selectedCli,
+          cli_agent: sendCli,
           cli_model: initialModelId,
           subject: effectiveSubject,
           book_slug: attachedBook?.slug || '',
@@ -2275,6 +3130,7 @@ export default function App() {
             })
           )),
           client_message_id: clientMessageId,
+          mode: effectiveMode,
         },
         {
           onCliMeta: (meta: CliMetaEvent) => {
@@ -2509,6 +3365,7 @@ export default function App() {
             cli_model: doneCliModel,
             cli_model_label: doneCliModelLabel,
             thread: doneThread,
+            learning_plan: doneLearningPlan,
           }) => {
             if (controller.signal.aborted) return;
             streamCompleted = true;
@@ -2557,6 +3414,12 @@ export default function App() {
 
             if (doneThread) {
               upsertThreadMeta(doneThread);
+              if (isStillActiveThread() && doneThread.mode) {
+                setThreadMode(doneThread.mode);
+              }
+              if (isStillActiveThread() && doneThread.teach_phase) {
+                setThreadTeachPhase(doneThread.teach_phase);
+              }
             } else {
               void fetchThreads()
                 .then((list) => setThreads(sortThreadsDesc(list)))
@@ -2564,6 +3427,19 @@ export default function App() {
                   // ignore
                 });
             }
+            if (isStillActiveThread() && doneLearningPlan) {
+              setThreadLearningPlan(doneLearningPlan);
+              setThreadTeachPhase('teaching');
+            }
+            const memSubject = (effectiveSubject || '').trim() || '__general__';
+            void fetchSubjectMemory(memSubject)
+              .then((freshMem) => {
+                const curSubj = (latestRef.current.selectedSubject || '').trim() || '__general__';
+                if (curSubj === memSubject) {
+                  setSubjectMemory(freshMem);
+                }
+              })
+              .catch(() => {});
 
             if (isStillActiveThread()) {
               setStreamingText('');
@@ -2689,6 +3565,8 @@ export default function App() {
       if (activeThreadIdRef.current === id) {
         ++threadLoadSeqRef.current;
         setIsLoadingThread(false);
+        setThreadQuestionAnswers(saved.question_answers ?? {});
+        setThreadLearningPlan(saved.learning_plan ?? null);
         showThread(id, saved.messages);
         if (message.selected_text) setSelectedText(message.selected_text);
       }
@@ -2702,6 +3580,219 @@ export default function App() {
       setRecallingThread(null);
     }
   };
+
+  const activeMemorySubject = useMemo(
+    () => (selectedSubject || activeBook?.subject || '').trim() || '__general__',
+    [selectedSubject, activeBook?.subject]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSubjectMemory(activeMemorySubject)
+      .then((mem) => {
+        if (!cancelled) setSubjectMemory(mem);
+      })
+      .catch(() => {
+        if (!cancelled) setSubjectMemory(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMemorySubject]);
+
+  // Keep teachPhase aligned with active thread metadata & plan
+  useEffect(() => {
+    const activeMeta = threads.find((t) => t.id === activeThreadId);
+    if (threadLearningPlan) {
+      setThreadTeachPhase('teaching');
+    } else if (activeMeta?.teach_phase) {
+      setThreadTeachPhase(activeMeta.teach_phase);
+    } else {
+      setThreadTeachPhase('probing');
+    }
+  }, [activeThreadId, threads, threadLearningPlan]);
+
+  const handleChangeThreadMode = useCallback(
+    async (nextMode: ThreadMode) => {
+      setThreadMode(nextMode);
+      const id = activeThreadIdRef.current;
+      if (!id) return;
+      try {
+        const meta = await updateThreadMode(id, nextMode);
+        upsertThreadMeta(meta);
+        if (activeThreadIdRef.current === id) {
+          setThreadMode(meta.mode ?? nextMode);
+          if (meta.teach_phase) {
+            setThreadTeachPhase(meta.teach_phase);
+          }
+        }
+      } catch (err) {
+        pushToast(
+          'error',
+          '切换学习模式失败',
+          err instanceof Error ? err.message : '操作未成功'
+        );
+      }
+    },
+    [upsertThreadMeta, pushToast]
+  );
+
+  const handleChangeTeachPhase = useCallback(
+    async (nextPhase: TeachPhase) => {
+      setThreadTeachPhase(nextPhase);
+      const id = activeThreadIdRef.current;
+      if (!id) return;
+      try {
+        const meta = await updateThreadPhase(id, nextPhase);
+        upsertThreadMeta(meta);
+        if (activeThreadIdRef.current === id && meta.teach_phase) {
+          setThreadTeachPhase(meta.teach_phase);
+        }
+        pushToast(
+          'info',
+          nextPhase === 'teaching' ? '已跳过摸底，进入单步讲授' : '已切换为摸底定位阶段'
+        );
+      } catch (err) {
+        pushToast(
+          'error',
+          '切换教学阶段失败',
+          err instanceof Error ? err.message : '操作未成功'
+        );
+      }
+    },
+    [upsertThreadMeta, pushToast]
+  );
+
+  const handleResolveReviewItem = useCallback(
+    async (itemId: string) => {
+      try {
+        const mem = await resolveSubjectReviewItem(activeMemorySubject, itemId);
+        setSubjectMemory(mem);
+      } catch (err) {
+        pushToast(
+          'error',
+          '更新错题状态失败',
+          err instanceof Error ? err.message : '请重试'
+        );
+      }
+    },
+    [activeMemorySubject, pushToast]
+  );
+
+  const handleDeleteMemoryConcept = useCallback(
+    async (conceptId: string) => {
+      try {
+        const mem = await deleteSubjectConcept(activeMemorySubject, conceptId);
+        setSubjectMemory(mem);
+      } catch (err) {
+        pushToast(
+          'error',
+          '移除概念记录失败',
+          err instanceof Error ? err.message : '请重试'
+        );
+      }
+    },
+    [activeMemorySubject, pushToast]
+  );
+
+  const handleClearSubjectMemory = useCallback(async () => {
+    try {
+      const mem = await clearSubjectMemory(activeMemorySubject);
+      setSubjectMemory(mem);
+      pushToast('info', '已清空当前学科学习画像');
+    } catch (err) {
+      pushToast(
+        'error',
+        '清空学习画像失败',
+        err instanceof Error ? err.message : '请重试'
+      );
+    }
+  }, [activeMemorySubject, pushToast]);
+
+  const handleSubmitQuestionAnswer = useCallback(
+    async (
+      questionKey: string,
+      answer: PersistedQuestionAnswer,
+      followupText?: string
+    ) => {
+      setThreadQuestionAnswers((prev) => ({ ...prev, [questionKey]: answer }));
+      const id = activeThreadIdRef.current;
+      if (id) {
+        try {
+          const { thread: saved, memory: updatedMem } = await saveThreadAnswer(
+            id,
+            questionKey,
+            answer
+          );
+          upsertThreadMeta(saved);
+          if (updatedMem) {
+            setSubjectMemory(updatedMem);
+          }
+          if (activeThreadIdRef.current === id) {
+            setThreadQuestionAnswers(saved.question_answers ?? {});
+            if (saved.learning_plan) {
+              setThreadLearningPlan(saved.learning_plan);
+            }
+          }
+        } catch (err) {
+          pushToast(
+            'error',
+            '保存作答记录失败',
+            err instanceof Error ? err.message : '作答仍保留在当前视图中'
+          );
+        }
+      }
+      if (followupText && followupText.trim()) {
+        await handleSendMessage(followupText.trim());
+      }
+    },
+    [upsertThreadMeta, pushToast, handleSendMessage]
+  );
+
+  const handlePracticeAction = useCallback(
+    async (
+      questionKey: string,
+      followupText: string,
+      concludeAnswer?: PersistedQuestionAnswer
+    ) => {
+      if (concludeAnswer) {
+        setThreadQuestionAnswers((prev) => ({ ...prev, [questionKey]: concludeAnswer }));
+        const id = activeThreadIdRef.current;
+        if (id) {
+          try {
+            const { thread: saved, memory: updatedMem } = await saveThreadAnswer(
+              id,
+              questionKey,
+              concludeAnswer
+            );
+            upsertThreadMeta(saved);
+            if (updatedMem) {
+              setSubjectMemory(updatedMem);
+            }
+            if (activeThreadIdRef.current === id) {
+              setThreadQuestionAnswers(saved.question_answers ?? {});
+              if (saved.learning_plan) {
+                setThreadLearningPlan(saved.learning_plan);
+              }
+            }
+          } catch {
+            // Non-fatal: still proceed with follow-up prompt
+          }
+        }
+      }
+      if (followupText && followupText.trim()) {
+        await handleSendMessage(followupText.trim());
+      }
+    },
+    [upsertThreadMeta, handleSendMessage]
+  );
+
+  const handleFocusPlanNode = useCallback(
+    (node: { id: string; title: string }) => {
+      void handleSendMessage(formatPlanNodeFocusMessage(node));
+    },
+    [handleSendMessage]
+  );
 
   const handleRetryMessage = async (errorMessageId: string) => {
     if ((recallingThread && recallingThread === activeThreadIdRef.current) || (!activeThreadIdRef.current && creatingDraft) || isLoadingThread || isStreaming || runs.current.has(activeThreadIdRef.current ?? '')) return;
@@ -2839,8 +3930,9 @@ export default function App() {
   handleWikilinkClickRef.current = handleWikilinkClickImpl;
 
   const handleWikilinkClick = useCallback((rawTarget: string) => {
+    updateChatMaximized(false);
     handleWikilinkClickRef.current(rawTarget);
-  }, []);
+  }, [updateChatMaximized]);
 
   // Track viewport width for safe dynamic resize clamping & clean up active drag on unmount
   useEffect(() => {
@@ -2979,7 +4071,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen max-w-full overflow-hidden overflow-x-hidden bg-white text-[#1E293B] dark:bg-[#0F172A] dark:text-slate-100">
+    <div className="flex h-screen w-screen max-w-full overflow-hidden overflow-x-hidden bg-panel text-ink">
       {/* Left Collapsible Subject Directory Sidebar */}
       {sidebarOpen && (
         <>
@@ -3001,7 +4093,6 @@ export default function App() {
             isConnectingObsidian={isConnectingObsidian}
             isUploading={isUploading}
             uploadProgressLabel={uploadProgressLabel}
-            isMergingBooks={isMergingBooks}
             splittingSupplementKey={splittingSupplementKey}
             onToggleTheme={() => setIsDark((d) => !d)}
             onOpenSettings={() => {
@@ -3012,17 +4103,34 @@ export default function App() {
             onConnectObsidian={handleConnectObsidian}
             onCreateSubject={handleCreateSubject}
             onSelectSubject={(name) => void loadSubject(name)}
-            onSelectStandaloneNote={(subjName, item) =>
-              void loadStandaloneNote(subjName, item)
-            }
-            onSelectChapter={(slug, chId, openAs) =>
-              void loadChapter(slug, chId, undefined, openAs)
-            }
-            onSelectMoc={(slug) => void loadMoc(slug)}
+            onSelectStandaloneNote={(subjName, item) => {
+              updateChatMaximized(false);
+              void loadStandaloneNote(subjName, item);
+            }}
+            onSelectChapter={(slug, chId, openAs) => {
+              updateChatMaximized(false);
+              void loadChapter(slug, chId, undefined, openAs);
+            }}
+            onSelectMoc={(slug) => {
+              updateChatMaximized(false);
+              void loadMoc(slug);
+            }}
+            onCreateFolder={handleCreateFolder}
+            onRenameFolder={handleRenameFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onCreateNote={handleCreateNote}
+            onMoveNote={handleMoveNote}
+            onMoveNotesToFolder={handleMoveNotesToFolder}
+            onDeleteNote={handleDeleteNote}
+            onDeleteNotes={handleDeleteNotes}
+            onCreateSourceFolder={handleCreateSourceFolder}
+            onRenameSourceFolder={handleRenameSourceFolder}
+            onDeleteSourceFolder={handleDeleteSourceFolder}
+            onMoveBooksToFolder={handleMoveBooksToFolder}
             onCancelJob={handleCancelJob}
             onEditBook={(book) => setEditingBookSlug(book.slug)}
             onDeleteBook={handleDeleteBook}
-            onMergeBooks={handleMergeBooks}
+            onDeleteBooks={handleDeleteBooks}
             onSplitSupplement={handleSplitSupplement}
             onLinkLocalPaths={handleLinkLocalPaths}
             onRequireObsidianConnect={() => {
@@ -3058,8 +4166,8 @@ export default function App() {
             <span
               className={`h-full transition-colors ${
                 draggingDivider === 'sidebar'
-                  ? 'w-[2px] bg-[#0284C7] dark:bg-sky-400'
-                  : 'w-px bg-transparent group-hover:w-[2px] group-hover:bg-[#0284C7] group-focus-visible:w-[2px] group-focus-visible:bg-[#0284C7] dark:group-hover:bg-sky-400'
+                  ? 'w-[2px] bg-accent'
+                  : 'w-px bg-transparent group-hover:w-[2px] group-hover:bg-accent group-focus-visible:w-[2px] group-focus-visible:bg-accent'
               }`}
             />
           </div>
@@ -3069,7 +4177,13 @@ export default function App() {
       {/* VS Code Ergonomics: Center Obsidian Canvas + Collapsible Right AI Copilot Chat */}
       <main ref={mainSplitRef} className="flex min-w-0 flex-1 overflow-hidden">
         <CanvasPane
-          style={chatCollapsed ? undefined : { flex: `${effectiveCanvasRatio} 1 0%` }}
+          style={
+            chatMaximized && !chatCollapsed
+              ? { display: 'none' }
+              : chatCollapsed
+              ? undefined
+              : { flex: `${effectiveCanvasRatio} 1 0%` }
+          }
           sidebarCollapsed={!sidebarOpen}
           onExpandSidebar={() => setSidebarOpen(true)}
           chatCollapsed={chatCollapsed}
@@ -3123,41 +4237,45 @@ export default function App() {
         {!chatCollapsed && (
           <>
             {/* Tactile 4px Canvas ↔ Chat Horizontal Resize Handle */}
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整画布区与对话区宽度比例"
-              aria-valuenow={Math.round(effectiveCanvasRatio * 100)}
-              aria-valuemin={Math.round(CANVAS_CHAT_MIN_RATIO * 100)}
-              aria-valuemax={Math.round(CANVAS_CHAT_MAX_RATIO * 100)}
-              tabIndex={0}
-              data-testid="resize-chat-canvas"
-              title="拖动调整画布与对话比例（双击恢复默认）"
-              onPointerDown={handleCanvasChatResizePointerDown}
-              onDoubleClick={() => persistCanvasChatRatio(CANVAS_CHAT_DEFAULT_RATIO)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft') {
-                  e.preventDefault();
-                  persistCanvasChatRatio(effectiveCanvasRatio - 0.03);
-                } else if (e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  persistCanvasChatRatio(effectiveCanvasRatio + 0.03);
-                }
-              }}
-              className="group relative z-20 -mx-[2px] flex w-1 shrink-0 cursor-col-resize select-none touch-none items-center justify-center focus:outline-none"
-            >
-              <span
-                className={`h-full transition-colors ${
-                  draggingDivider === 'canvas-chat'
-                    ? 'w-[2px] bg-[#0284C7] dark:bg-sky-400'
-                    : 'w-px bg-transparent group-hover:w-[2px] group-hover:bg-[#0284C7] group-focus-visible:w-[2px] group-focus-visible:bg-[#0284C7] dark:group-hover:bg-sky-400'
-                }`}
-              />
-            </div>
+            {!chatMaximized && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整画布区与对话区宽度比例"
+                aria-valuenow={Math.round(effectiveCanvasRatio * 100)}
+                aria-valuemin={Math.round(CANVAS_CHAT_MIN_RATIO * 100)}
+                aria-valuemax={Math.round(CANVAS_CHAT_MAX_RATIO * 100)}
+                tabIndex={0}
+                data-testid="resize-chat-canvas"
+                title="拖动调整画布与对话比例（双击恢复默认）"
+                onPointerDown={handleCanvasChatResizePointerDown}
+                onDoubleClick={() => persistCanvasChatRatio(CANVAS_CHAT_DEFAULT_RATIO)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    persistCanvasChatRatio(effectiveCanvasRatio - 0.03);
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    persistCanvasChatRatio(effectiveCanvasRatio + 0.03);
+                  }
+                }}
+                className="group relative z-20 -mx-[2px] flex w-1 shrink-0 cursor-col-resize select-none touch-none items-center justify-center focus:outline-none"
+              >
+                <span
+                  className={`h-full transition-colors ${
+                    draggingDivider === 'canvas-chat'
+                      ? 'w-[2px] bg-accent'
+                      : 'w-px bg-transparent group-hover:w-[2px] group-hover:bg-accent group-focus-visible:w-[2px] group-focus-visible:bg-accent'
+                  }`}
+                />
+              </div>
+            )}
 
             <ChatPane
-              style={{ flex: `${1 - effectiveCanvasRatio} 1 0%` }}
+              style={{ flex: chatMaximized ? '1 1 0%' : `${1 - effectiveCanvasRatio} 1 0%` }}
               onCollapse={() => updateChatCollapsed(true)}
+              isMaximized={chatMaximized}
+              onToggleMaximize={() => updateChatMaximized(!chatMaximized)}
               threads={threads}
               activeThreadId={activeThreadId}
               runningIds={runningIds}
@@ -3186,6 +4304,19 @@ export default function App() {
               selectedText={selectedText}
               rollingBackSnapshotId={rollingBackSnapshotId}
               isDark={isDark}
+              threadMode={threadMode}
+              teachPhase={threadTeachPhase}
+              learningPlan={threadLearningPlan}
+              subjectMemory={subjectMemory}
+              questionAnswers={threadQuestionAnswers}
+              onChangeThreadMode={handleChangeThreadMode}
+              onChangeTeachPhase={handleChangeTeachPhase}
+              onResolveReviewItem={handleResolveReviewItem}
+              onDeleteMemoryConcept={handleDeleteMemoryConcept}
+              onClearSubjectMemory={handleClearSubjectMemory}
+              onSubmitQuestionAnswer={handleSubmitQuestionAnswer}
+              onPracticeAction={handlePracticeAction}
+              onFocusPlanNode={handleFocusPlanNode}
               onSelectThread={handleSelectThread}
               onCreateNewThread={handleCreateNewThread}
               onDeleteThread={handleDeleteThread}
@@ -3228,7 +4359,13 @@ export default function App() {
         obsidianStatus={obsidianStatus}
         clis={clis}
         cliModels={cliModels}
+        isDark={isDark}
         isConnectingObsidian={isConnectingObsidian}
+        isRefreshingClis={isRefreshingClis || detectingClis}
+        onSetDark={setIsDark}
+        onResetLayout={handleResetLayout}
+        onSelectCliModel={handleSelectCliModel}
+        onRefreshClis={handleRefreshClis}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveConfig}
         onConnectObsidian={handleConnectObsidian}

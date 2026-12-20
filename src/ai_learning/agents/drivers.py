@@ -40,7 +40,8 @@ from ai_learning.agents.transport import (
     strip_ansi,
 )
 from ai_learning.config import AppConfig
-from ai_learning.teaching import TEACHING_RULE
+from ai_learning.learning_harness import build_mode_prompt_overlay, normalize_thread_mode
+from ai_learning.teaching import TEACHING_RULE, get_subject_supplement_path
 from ai_learning.pdf_pipeline.extractor import (
     BookMetadata,
     ChapterMeta,
@@ -166,30 +167,8 @@ SOURCE_KIND_LABELS: dict[str, str] = {
     "textbook": "整本教材（多章节）",
 }
 
-_WRITING_QUALITY_RULE = TEACHING_RULE + "\n" + (
-    "**知识点总结框架（层次性 · 逻辑性 · 可读性，笔记与问答均适用）**："
-    "① **层次性（纯名词树状大纲）**：标题一律使用学科规范的知识点名词 + 清晰数字编号（如 `## 1. 数据库系统概述` → `### 1.1 基本概念`、`### 1.2 三阶段演进`），"
-    "**严禁**写成科普博客或教程叙事口吻（禁止 `为什么需要…`、`如何理解…`、`从 A 到 B：…` 等问句/抒情标题与「明确了上节之后…」等散文过渡废话）；"
-    "严守 `H1 → H2（4–6 个核心知识板块）→ H3` 三级骨架，同级超 6 条按维度分组，核心板块可标 `★`、非核心拓展收进 `> [!info]-`、易错点入 `> [!warning]`、自测解析沉降进 `> [!question]-`；"
-    "② **逻辑性（体系闭环）**：遵循学科知识分类与依赖体系，章首用 1 张精炼树状知识框架 Mermaid 图（3–4 层以内，节点只放关键词）统领全局（专项架构/流程图放对应知识点下），"
-    "各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」闭环展开并补全跳过推导；"
-    "③ **可读性（高信息密度 · 克制加粗）**：以树状要点列表为主，条目前短词条加粗，正文与表格克制加粗、绝不整句乱加粗（每行一个独立信息点，单段 ≤ 2–3 行），"
-    "2 项以上并列阶段/模型/机制/角色或易混概念优先用同维度对比矩阵表，克制使用 Callout；"
-    "**严禁满篇加粗（克制使用 `**...**`）**：列表项仅加粗条目前的短词条名（如 `- **实体**：...`），条文解释内默认用正常字体，切忌一句里多处加粗或把整句/半句都加粗；"
-    "表格单元格正文原则上不加粗（表头与结构本身已有层次，仅首列词条名可按需加粗，其余列保持常规字体）；"
-    "段落、Callout 与自测解析中，每段最多只对 1 个真正核心的辨析词点睛加粗，避免「全都是重点 = 没有重点」；"
-    "④ **正文零页码干扰**：正文标题、段落、表格、图解与自测解析中**严禁**穿插 `(Slide N)`、`(P12)`、`(补充·Slide N)`、`（对应原书 P6）` 等页码出处标记，所有来源统一汇总在文末 `## 引用资料`。"
-)
-
-_WRITING_QUALITY_COMPACT = TEACHING_RULE + "\n" + (
-    "**知识点总结框架（层次性 · 逻辑性 · 可读性 & 正文零页码干扰）**："
-    "标题一律用学科规范知识点名词 + 数字编号（如 `## 1. ...` → `### 1.1 ...`），**严禁**博客式 `为什么需要…` / `如何理解…` / `从 A 到 B：…` 问句/抒情标题与散文过渡废话；"
-    "严守 `H1 → H2（4–6 核心板块）→ H3`（同级超 6 条按维度分组，重点标 `★`、拓展入 `> [!info]-`），章首配 1 张 3–4 层关键词树状知识框架 Mermaid 图，"
-    "各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」闭环展开；"
-    "以树状要点列表为主，条目前短词条加粗（单段 ≤ 2–3 行）、2 项以上并列用同维度对比矩阵表、克制 Callout；"
-    "**严禁满篇加粗（克制加粗）**：条文解释用正常字体、表格单元格正文原则上不加粗（仅首列词条名可按需加粗）、段落/Callout/自测解析每段最多 1 个辨析词点睛，绝不整句乱加粗；"
-    "正文严禁穿插 `(Slide N)` / `(P12)` / `（对应原书 P6）` 等行内页码标记，所有资料来源统一汇总在文末 `## 引用资料`。"
-)
+_WRITING_QUALITY_RULE = TEACHING_RULE
+_WRITING_QUALITY_COMPACT = TEACHING_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -3818,6 +3797,101 @@ async def _stream_subject_cli_agent_body(
     yield done_evt
 
 
+async def stream_side_chat_cli_agent(
+    *,
+    cli_agent: str,
+    project_root: Path,
+    prompt: str,
+    cli_model: str = "",
+    subject: str = "",
+    registry: ActiveProcessRegistry | None = None,
+) -> AsyncIterator[CliEvent]:
+    """Run a lightweight stateless read-only CLI clarification turn for Side-Chat."""
+    agent = cli_agent.strip().lower()
+    if agent not in DRIVER_PARSERS:
+        yield make_error_event(f"不支持的 CLI 引擎：{cli_agent}")
+        return
+
+    driver_label = CLI_LABELS.get(agent, agent)
+    parser = DRIVER_PARSERS[agent]
+    proc_registry = registry if registry is not None else active_processes
+    cmd, stdin_text, clean_env = build_cli_command(
+        agent,
+        prompt,
+        project_root,
+        cli_model=cli_model,
+    )
+
+    parser_state: dict[str, Any] = {}
+    text_chunks: list[str] = []
+    stderr_lines: list[str] = []
+    pending_errors: list[str] = []
+    returncode = 0
+    cancelled = False
+
+    async for item_type, payload in run_cli_subprocess(
+        cmd,
+        cwd=project_root,
+        env=clean_env,
+        stdin_text=stdin_text,
+        registry=proc_registry,
+        book_slug=f"side:{subject or 'general'}",
+        chapter_id="side_chat",
+    ):
+        if item_type == "stdout_line":
+            events = parser(str(payload), parser_state)
+            for evt in events:
+                if evt.event == "token":
+                    delta = str(evt.data.get("delta") or "")
+                    if delta:
+                        text_chunks.append(delta)
+                        yield evt
+                elif evt.event == "error":
+                    detail = str(evt.data.get("detail") or "").strip()
+                    if detail:
+                        pending_errors.append(detail)
+        elif item_type == "stderr_line":
+            line = str(payload).strip()
+            if line:
+                stderr_lines.append(line)
+        elif item_type == "cancelled":
+            cancelled = True
+            yield make_error_event("旁路提问已中止。")
+            return
+        elif item_type == "exit":
+            returncode = int(payload) if isinstance(payload, int) else 0
+
+    if cancelled:
+        return
+
+    final_text = "".join(text_chunks).strip()
+    if not final_text:
+        fallback = str(parser_state.get("result_text") or "").strip()
+        if fallback:
+            final_text = fallback
+            yield make_token_event(final_text)
+
+    if returncode != 0 and not final_text:
+        yield make_error_event(
+            _format_stderr_error(driver_label, returncode, stderr_lines)
+        )
+        return
+
+    if not final_text:
+        yield make_error_event(
+            _build_empty_exit_error_detail(
+                cli_label=driver_label,
+                returncode=returncode,
+                pending_errors=pending_errors,
+                parser_state=parser_state,
+                stderr_lines=stderr_lines,
+            )
+        )
+        return
+
+    yield make_done_event(text=final_text)
+
+
 # ---------------------------------------------------------------------------
 # File-Independent Thread Chat (Dynamic Per-Turn Context + Multi-File Refs)
 # ---------------------------------------------------------------------------
@@ -3957,8 +4031,11 @@ def _format_course_catalog_section(
         "## 当前课程知识库（可自由翻阅）",
         f"- 所属课程/学科：`{subj}`",
         f"- 学科风格模板：{profile_label} — {profile_focus}",
-        f"- 学科模板规范路径：`{tpl_path}`（主 Skill：`.agents/skills/pdf-review-notes/SKILL.md`）",
+        f"- 学科模板规范路径：`{tpl_path}`（写作总纲：`.agents/skills/pdf-review-notes/references/note-template.md`；可视化规范：`.agents/skills/pdf-review-notes/references/interactive-diagrams.md`）",
     ]
+    subj_supplement = get_subject_supplement_path(subj)
+    if subj_supplement:
+        lines.append(f"- 学科专题补充规范：`{subj_supplement}`")
     if obsidian_dir:
         lines.append(f"- **Obsidian 学科目录（笔记读写根目录）**：`{obsidian_dir}`")
 
@@ -4125,6 +4202,12 @@ def build_thread_chat_prompt(
     resumed: bool = False,
     thread_id: str = "",
     history: list[dict[str, Any]] | None = None,
+    mode: str = "chat",
+    learning_plan: dict[str, Any] | None = None,
+    recent_answers: list[dict[str, Any]] | None = None,
+    teach_phase: str | None = None,
+    probe_summary: dict[str, Any] | None = None,
+    memory_prompt_block: str = "",
 ) -> str:
     """Build a dynamic per-turn prompt for a file-independent conversation thread.
 
@@ -4462,6 +4545,17 @@ def build_thread_chat_prompt(
         ]
     )
 
+    mode_overlay = build_mode_prompt_overlay(
+        mode,
+        learning_plan=learning_plan,
+        recent_answers=recent_answers,
+        teach_phase=teach_phase,
+        probe_summary=probe_summary,
+        memory_prompt_block=memory_prompt_block,
+    )
+    if mode_overlay:
+        lines.extend(["", mode_overlay])
+
     if has_active_book and active_note_path is not None:
         lines.extend(
             [
@@ -4518,6 +4612,12 @@ def build_thread_manual_prompt(
     course_catalog: dict[str, Any] | None = None,
     thread_id: str = "",
     history: list[dict[str, Any]] | None = None,
+    mode: str = "chat",
+    learning_plan: dict[str, Any] | None = None,
+    recent_answers: list[dict[str, Any]] | None = None,
+    teach_phase: str | None = None,
+    probe_summary: dict[str, Any] | None = None,
+    memory_prompt_block: str = "",
 ) -> str:
     """Build a copy-ready prompt for manual terminal AI collaboration in a file-independent thread."""
     return build_thread_chat_prompt(
@@ -4540,6 +4640,12 @@ def build_thread_manual_prompt(
         resumed=False,
         thread_id=thread_id,
         history=history,
+        mode=mode,
+        learning_plan=learning_plan,
+        recent_answers=recent_answers,
+        teach_phase=teach_phase,
+        probe_summary=probe_summary,
+        memory_prompt_block=memory_prompt_block,
     )
 
 
@@ -4622,6 +4728,12 @@ async def stream_thread_llm_chat(
     context_pack: ContextPack | None = None,
     course_catalog: dict[str, Any] | None = None,
     project_root: Path | None = None,
+    mode: str = "chat",
+    learning_plan: dict[str, Any] | None = None,
+    recent_answers: list[dict[str, Any]] | None = None,
+    teach_phase: str | None = None,
+    probe_summary: dict[str, Any] | None = None,
+    memory_prompt_block: str = "",
 ) -> AsyncIterator[str]:
     """Stream tokens from an OpenAI-compatible API for a dynamic-context conversation thread."""
     del thread_id
@@ -4654,6 +4766,18 @@ async def stream_thread_llm_chat(
         f"- {_WRITING_QUALITY_RULE}",
         "- 如果用户只是提问、探讨概念或对比多份课件，直接清晰作答即可；若回答引用了课件、章节或已有笔记，请在回答末尾附一段简明的 **`引用资料`** 清单（注明引用的课件/章节/笔记及页码，严禁编造未读取的文件）。",
     ]
+    mode_overlay = build_mode_prompt_overlay(
+        mode,
+        learning_plan=learning_plan,
+        recent_answers=recent_answers,
+        teach_phase=teach_phase,
+        probe_summary=probe_summary,
+        memory_prompt_block=memory_prompt_block,
+    )
+    if mode_overlay:
+        system_lines.append("")
+        system_lines.append(mode_overlay)
+
     if effective_subject:
         safe_tag = sanitize_filename(effective_subject, fallback="未分类")
         system_lines.extend(
@@ -4825,6 +4949,12 @@ async def stream_thread_cli_agent(
     snapshot_reason: str | None = None,
     client_message_id: str = "",
     dispatch_gate: SessionDispatchGate | None = None,
+    mode: str = "chat",
+    learning_plan: dict[str, Any] | None = None,
+    recent_answers: list[dict[str, Any]] | None = None,
+    teach_phase: str | None = None,
+    probe_summary: dict[str, Any] | None = None,
+    memory_prompt_block: str = "",
 ) -> AsyncIterator[CliEvent]:
     """Run a local CLI agent subprocess for a file-independent thread with dynamic per-turn context.
 
@@ -4883,6 +5013,12 @@ async def stream_thread_cli_agent(
             course_catalog=course_catalog,
             registry=registry,
             snapshot_reason=snapshot_reason,
+            mode=normalize_thread_mode(mode),
+            learning_plan=learning_plan,
+            recent_answers=recent_answers,
+            teach_phase=teach_phase,
+            probe_summary=probe_summary,
+            memory_prompt_block=memory_prompt_block,
         ),
     ):
         yield evt
@@ -4922,6 +5058,12 @@ async def _stream_thread_cli_agent_body(
     course_catalog: dict[str, Any] | None = None,
     registry: ActiveProcessRegistry | None = None,
     snapshot_reason: str | None = None,
+    mode: str = "chat",
+    learning_plan: dict[str, Any] | None = None,
+    recent_answers: list[dict[str, Any]] | None = None,
+    teach_phase: str | None = None,
+    probe_summary: dict[str, Any] | None = None,
+    memory_prompt_block: str = "",
 ) -> AsyncIterator[CliEvent]:
     parser = DRIVER_PARSERS[agent]
 
@@ -5189,6 +5331,12 @@ async def _stream_thread_cli_agent_body(
         resumed=bool(session_id),
         thread_id=thread_id,
         history=history,
+        mode=mode,
+        learning_plan=learning_plan,
+        recent_answers=recent_answers,
+        teach_phase=teach_phase,
+        probe_summary=probe_summary,
+        memory_prompt_block=memory_prompt_block,
     )
 
     proc_registry = registry if registry is not None else active_processes
@@ -5391,3 +5539,98 @@ async def _stream_thread_cli_agent_body(
     if changed_filenames:
         done_evt.data["changed_files"] = list(dict.fromkeys(changed_filenames))
     yield done_evt
+
+
+async def stream_side_chat_cli_agent(
+    *,
+    cli_agent: str,
+    project_root: Path,
+    prompt: str,
+    cli_model: str = "",
+    subject: str = "",
+    registry: ActiveProcessRegistry | None = None,
+) -> AsyncIterator[CliEvent]:
+    """Run a lightweight stateless read-only CLI clarification turn for Side-Chat."""
+    agent = cli_agent.strip().lower()
+    if agent not in DRIVER_PARSERS:
+        yield make_error_event(f"不支持的 CLI 引擎：{cli_agent}")
+        return
+
+    driver_label = CLI_LABELS.get(agent, agent)
+    parser = DRIVER_PARSERS[agent]
+    proc_registry = registry if registry is not None else active_processes
+    cmd, stdin_text, clean_env = build_cli_command(
+        agent,
+        prompt,
+        project_root,
+        cli_model=cli_model,
+    )
+
+    parser_state: dict[str, Any] = {}
+    text_chunks: list[str] = []
+    stderr_lines: list[str] = []
+    pending_errors: list[str] = []
+    returncode = 0
+    cancelled = False
+
+    async for item_type, payload in run_cli_subprocess(
+        cmd,
+        cwd=project_root,
+        env=clean_env,
+        stdin_text=stdin_text,
+        registry=proc_registry,
+        book_slug=f"side:{subject or 'general'}",
+        chapter_id="side_chat",
+    ):
+        if item_type == "stdout_line":
+            events = parser(str(payload), parser_state)
+            for evt in events:
+                if evt.event == "token":
+                    delta = str(evt.data.get("delta") or "")
+                    if delta:
+                        text_chunks.append(delta)
+                        yield evt
+                elif evt.event == "error":
+                    detail = str(evt.data.get("detail") or "").strip()
+                    if detail:
+                        pending_errors.append(detail)
+        elif item_type == "stderr_line":
+            line = str(payload).strip()
+            if line:
+                stderr_lines.append(line)
+        elif item_type == "cancelled":
+            cancelled = True
+            yield make_error_event("旁路提问已中止。")
+            return
+        elif item_type == "exit":
+            returncode = int(payload) if isinstance(payload, int) else 0
+
+    if cancelled:
+        return
+
+    final_text = "".join(text_chunks).strip()
+    if not final_text:
+        fallback = str(parser_state.get("result_text") or "").strip()
+        if fallback:
+            final_text = fallback
+            yield make_token_event(final_text)
+
+    if returncode != 0 and not final_text:
+        yield make_error_event(
+            _format_stderr_error(driver_label, returncode, stderr_lines)
+        )
+        return
+
+    if not final_text:
+        yield make_error_event(
+            _build_empty_exit_error_detail(
+                cli_label=driver_label,
+                returncode=returncode,
+                pending_errors=pending_errors,
+                parser_state=parser_state,
+                stderr_lines=stderr_lines,
+            )
+        )
+        return
+
+    yield make_done_event(text=final_text)

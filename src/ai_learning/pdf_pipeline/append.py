@@ -367,10 +367,16 @@ def append_material_to_book(
     if not resolved_file.exists():
         raise FileNotFoundError(f"Supplement material not found: {resolved_file}")
 
+    from .formats import (
+        SUPPORTED_FORMATS_LABEL,
+        SUPPORTED_SOURCE_EXTENSIONS,
+        is_document_or_image_extension,
+    )
+
     suffix = resolved_file.suffix.lower()
-    if suffix not in (".pdf", ".pptx"):
+    if suffix not in SUPPORTED_SOURCE_EXTENSIONS:
         raise ValueError(
-            f"Unsupported supplement format '{resolved_file.suffix}': only .pdf and .pptx are supported"
+            f"Unsupported supplement format '{resolved_file.suffix}': supported formats are {SUPPORTED_FORMATS_LABEL}"
         )
 
     book_dir = books_dir / slug
@@ -424,6 +430,23 @@ def append_material_to_book(
                 ocr_engine=ocr_engine,
                 render_pages=render_pages,
                 render_dpi=render_dpi,
+                extract_images=extract_images,
+                progress_cb=progress_cb,
+            )
+        )
+    elif is_document_or_image_extension(suffix):
+        from .doc_extractor import extract_supplement_document
+
+        resolved_title, resolved_kind, page_contents, ocr_pages, formula_pages = (
+            extract_supplement_document(
+                resolved_file=resolved_file,
+                book_dir=book_dir,
+                sup_pages_dir=sup_pages_dir,
+                slug=slug,
+                sup_id=sup_id,
+                title=title,
+                ocr_mode=ocr_mode,
+                ocr_engine=ocr_engine,
                 extract_images=extract_images,
                 progress_cb=progress_cb,
             )

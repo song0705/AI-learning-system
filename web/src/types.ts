@@ -267,6 +267,7 @@ export interface BookSummary {
   author: string;
   subject: string;
   course: string;
+  source_folder?: string;
   template_profile: TemplateProfile;
   source_kind?: SourceKind;
   obsidian_rel_dir?: string;
@@ -288,6 +289,7 @@ export interface BookSummary {
 
 export interface StandaloneNoteItem {
   filename: string;
+  folder?: string;
   rel_path: string;
   updated_at: string;
   size: number;
@@ -299,6 +301,8 @@ export interface SubjectDirectory {
   rel_dir: string;
   has_moc: boolean;
   moc_filename: string;
+  folders?: string[];
+  source_folders?: string[];
   books: BookSummary[];
   standalone_notes: StandaloneNoteItem[];
   total_notes: number;
@@ -453,10 +457,102 @@ export interface ExtraContextRef {
   label?: string;
 }
 
+import type {
+  ParsedLearnPlan,
+  PersistedQuestionAnswer,
+} from './utils/learnHarness';
+
+export type { ParsedLearnPlan, PersistedQuestionAnswer };
+
+export type ThreadMode = 'chat' | 'teach' | 'practice';
+
+export type TeachPhase = 'probing' | 'teaching';
+
+export interface ProbeSummary {
+  goal: string;
+  solid_ground: string[];
+  gaps: string[];
+  starting_point: string;
+}
+
+export type ConceptMasteryStatus = 'mastered' | 'fragile' | 'misconception' | 'learning';
+
+export interface ConceptRecord {
+  id: string;
+  title: string;
+  status: ConceptMasteryStatus;
+  attempts: number;
+  correct_count: number;
+  avg_confidence: number | null;
+  last_confidence: number | null;
+  misconceptions: string[];
+  last_thinking: string;
+  source_threads: string[];
+  updated_at: string;
+}
+
+export interface ReviewQueueItem {
+  id: string;
+  concept: string;
+  question_text: string;
+  kind: string;
+  error_type: string;
+  confidence: number | null;
+  hints_used: number;
+  thinking: string;
+  takeaway: string;
+  priority: number;
+  resolved: boolean;
+  thread_id: string;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface SubjectMemoryStats {
+  total_concepts: number;
+  mastered_count: number;
+  fragile_count: number;
+  misconception_count: number;
+  learning_count: number;
+  pending_reviews_count: number;
+  high_priority_reviews_count: number;
+}
+
+export interface SubjectLearnerMemory {
+  subject: string;
+  updated_at: string;
+  stats: SubjectMemoryStats;
+  concepts: ConceptRecord[];
+  review_queue: ReviewQueueItem[];
+  recent_evidence: Array<{
+    id: string;
+    concept: string;
+    kind: string;
+    verdict: string;
+    confidence: number | null;
+    hints_used: number;
+    error_type: string;
+    thinking: string;
+    thread_id: string;
+    recorded_at: string;
+  }>;
+  latest_probe: (ProbeSummary & { thread_id?: string; updated_at?: string }) | null;
+}
+
+export interface SideChatExchange {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  error?: string;
+}
+
 export interface ThreadMeta {
   id: string;
   title: string;
   subject: string;
+  mode?: ThreadMode;
+  teach_phase?: TeachPhase;
+  plan_summary?: { done: number; total: number } | null;
   message_count: number;
   last_cli: string;
   last_model_label: string;
@@ -467,6 +563,9 @@ export interface ThreadMeta {
 export interface ThreadRecord extends ThreadMeta {
   messages: ChatMessage[];
   cli_sessions?: Record<string, string>;
+  learning_plan?: ParsedLearnPlan | null;
+  probe_summary?: ProbeSummary | null;
+  question_answers?: Record<string, PersistedQuestionAnswer>;
 }
 
 export interface FsChangeEvent {

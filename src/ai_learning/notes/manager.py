@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,14 @@ import yaml
 from pydantic import BaseModel, Field, TypeAdapter
 
 from ai_learning.config import AppConfig
-from ai_learning.teaching import NOTE_WRITING_RULE
+from ai_learning.teaching import (
+    CODE_STYLE_RULE,
+    NOTE_WRITING_RULE,
+    SCOPE_AND_COVERAGE_RULE,
+    VISUALIZATION_RULE,
+    WRITING_FRAMEWORK_RULE,
+    get_subject_supplement_path,
+)
 from ai_learning.pdf_pipeline.extractor import (
     BookMetadata,
     ChapterContent,
@@ -55,6 +64,7 @@ class BookSummary(BaseModel):
     author: str = ""
     subject: str = "未分类"
     course: str = ""
+    source_folder: str = ""
     template_profile: TemplateProfile = "stem_math"
     source_kind: str = "textbook"
     source_pdf: str = ""
@@ -478,6 +488,7 @@ def list_books(
                 author=meta.author,
                 subject=meta.subject,
                 course=meta.course,
+                source_folder=meta.source_folder,
                 template_profile=meta.template_profile,
                 source_kind=source_kind,
                 source_pdf=meta.source_pdf,
@@ -722,6 +733,59 @@ def _validate_single_segment_name(raw: str, label: str) -> str:
     return cleaned
 
 
+_INVALID_SEGMENT_CHARS_RE = re.compile(r'[:*?"<>|]')
+
+
+def _validate_rel_subpath(
+    raw: str,
+    label: str = "path",
+    *,
+    allow_empty: bool = False,
+) -> str:
+    """Validate a clean POSIX relative subpath inside a subject directory (supports nested folders)."""
+    normalized = (raw or "").strip().replace("\\", "/")
+    normalized = normalized.strip("/")
+    if not normalized:
+        if allow_empty:
+            return ""
+        raise ValueError(f"Invalid {label}: {raw!r}")
+    if "\x00" in normalized:
+        raise ValueError(f"Invalid {label}: {raw!r}")
+    parts = normalized.split("/")
+    cleaned_parts: list[str] = []
+    for part in parts:
+        seg = part.strip()
+        if (
+            not seg
+            or seg in {".", ".."}
+            or seg.startswith(".")
+            or _INVALID_SEGMENT_CHARS_RE.search(seg)
+        ):
+            raise ValueError(f"Invalid {label}: {raw!r}")
+        cleaned_parts.append(seg)
+    return "/".join(cleaned_parts)
+
+
+def _refresh_subject_mocs_safe(
+    cfg: AppConfig,
+    folder_name: str,
+    *,
+    rebuild_subject_moc: bool = True,
+) -> None:
+    try:
+        from ai_learning.notes.obsidian import refresh_subject_mocs
+
+        vault = Path(cfg.obsidian_vault_path).expanduser().resolve()
+        refresh_subject_mocs(
+            vault_path=vault,
+            subdir=cfg.obsidian_subdir,
+            subject_name=folder_name,
+            rebuild_subject_moc=rebuild_subject_moc,
+        )
+    except Exception:
+        pass
+
+
 def _resolve_obsidian_subject_dir(cfg: AppConfig, subject: str) -> tuple[Path, str, str]:
     """Resolve `(subject_dir, folder_name, rel_dir)` inside the connected Obsidian vault."""
     vault_str = cfg.obsidian_vault_path.strip()
@@ -811,32 +875,65 @@ def list_subject_directories(
         moc_filename = f"00-{subj_name}-MOC.md"
         subject_books = books_by_subject.get(subj_name, [])
 
-        # Collect direct note filenames owned by single-chapter/slide books in this subject folder
-        owned_filenames: set[str] = set()
-        for b in subject_books:
-            if b.source_kind in ("slides", "single_chapter") and not (b.course or "").strip():
-                for ch in b.chapters:
-                    owned_filenames.add(Path(ch.note_filename).name)
+        # Collect resolved note paths owned by books in this subject folder so we never duplicate them
+        owned_rel_paths: set[str] = set()
+        owned_book_dirs: set[str] = set()
+        subject_dir = (shelf_root / subj_name) if shelf_root is not None else None
+        subject_dir_resolved = (
+            subject_dir.resolve()
+            if subject_dir is not None and subject_dir.exists() and subject_dir.is_dir()
+            else None
+        )
+        if subject_dir_resolved is not None:
+            for b in subject_books:
+                if b.source_kind in ("slides", "single_chapter") and not (b.course or "").strip():
+                    for ch in b.chapters:
+                        owned_rel_paths.add(Path(ch.note_filename).name)
+                else:
+                    try:
+                        b_dir = resolve_book_notes_dir(books_dir, notes_dir, b.slug, cfg=cfg).resolve()
+                        if b_dir.is_relative_to(subject_dir_resolved) and b_dir != subject_dir_resolved:
+                            rel_b = b_dir.relative_to(subject_dir_resolved).as_posix()
+                            owned_book_dirs.add(rel_b)
+                            owned_rel_paths.add(f"{rel_b}/00-总览-MOC.md")
+                            for ch in b.chapters:
+                                owned_rel_paths.add(f"{rel_b}/{Path(ch.note_filename).name}")
+                    except Exception:
+                        pass
 
         has_moc = False
+        folders: list[str] = []
         standalone_notes: list[dict[str, Any]] = []
-        if shelf_root is not None:
-            subject_dir = shelf_root / subj_name
-            if subject_dir.exists() and subject_dir.is_dir():
-                has_moc = (subject_dir / moc_filename).is_file()
-                for md_file in sorted(subject_dir.glob("*.md"), key=lambda p: p.name):
-                    if not md_file.is_file():
+        if subject_dir_resolved is not None:
+            has_moc = (subject_dir_resolved / moc_filename).is_file()
+            for dirpath, dirnames, filenames in os.walk(subject_dir_resolved):
+                # Prune hidden directories and assets in-place
+                dirnames[:] = sorted(
+                    d for d in dirnames if d and not d.startswith(".") and d.lower() != "assets"
+                )
+                cur_dir = Path(dirpath)
+                rel_folder = (
+                    ""
+                    if cur_dir == subject_dir_resolved
+                    else cur_dir.relative_to(subject_dir_resolved).as_posix()
+                )
+                if rel_folder:
+                    folders.append(rel_folder)
+
+                for fname in sorted(filenames):
+                    if not fname.endswith(".md") or fname.startswith("."):
                         continue
-                    fname = md_file.name
-                    if fname.startswith("."):
-                        continue
-                    if (
+                    rel_file = f"{rel_folder}/{fname}" if rel_folder else fname
+                    if not rel_folder and (
                         fname == moc_filename
                         or (fname.startswith("00-") and fname.endswith("-MOC.md"))
                         or fname == "00-学习总览-Dashboard.md"
                     ):
                         continue
-                    if fname in owned_filenames:
+                    if rel_file in owned_rel_paths:
+                        continue
+                    md_file = cur_dir / fname
+                    if not md_file.is_file():
                         continue
                     try:
                         st = md_file.stat()
@@ -844,8 +941,9 @@ def list_subject_directories(
                         continue
                     standalone_notes.append(
                         {
-                            "filename": fname,
-                            "rel_path": f"{rel_dir}/{fname}" if rel_dir else fname,
+                            "filename": rel_file,
+                            "folder": rel_folder,
+                            "rel_path": f"{rel_dir}/{rel_file}" if rel_dir else rel_file,
                             "updated_at": datetime.fromtimestamp(
                                 st.st_mtime, tz=timezone.utc
                             ).isoformat(),
@@ -854,6 +952,14 @@ def list_subject_directories(
                     )
 
         total_notes = sum(b.notes_completed for b in subject_books) + len(standalone_notes)
+        subjects_storage_root = books_dir.parent / "subjects"
+        stored_source_folders = load_source_folders(subjects_storage_root, subj_name)
+        all_source_folders = _collect_all_folder_ancestors(
+            [
+                *stored_source_folders,
+                *(b.source_folder for b in subject_books if b.source_folder),
+            ]
+        )
         results.append(
             {
                 "name": subj_name,
@@ -861,6 +967,8 @@ def list_subject_directories(
                 "rel_dir": rel_dir,
                 "has_moc": has_moc,
                 "moc_filename": moc_filename,
+                "folders": sorted(folders),
+                "source_folders": all_source_folders,
                 "books": subject_books,
                 "standalone_notes": standalone_notes,
                 "total_notes": total_notes,
@@ -875,20 +983,21 @@ def read_subject_note(
     subject: str,
     filename: str,
 ) -> NoteDocument:
-    """Read a Markdown note (Subject MOC or standalone note) directly from `<vault>/<subdir>/<subject>/`."""
+    """Read a Markdown note (Subject MOC or root/nested standalone note) from `<vault>/<subdir>/<subject>/`."""
     subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
-    safe_name = _validate_single_segment_name(filename, "note filename")
-    if not safe_name.endswith(".md"):
-        safe_name += ".md"
+    safe_rel = _validate_rel_subpath(filename, "note filename")
+    if not safe_rel.endswith(".md"):
+        safe_rel += ".md"
 
-    note_path = (subject_dir / safe_name).resolve()
-    if not note_path.is_relative_to(subject_dir.resolve()):
+    subject_resolved = subject_dir.resolve()
+    note_path = (subject_resolved / safe_rel).resolve()
+    if not note_path.is_relative_to(subject_resolved):
         raise ValueError(f"Invalid note path: {filename!r}")
 
     if not note_path.is_file():
         return NoteDocument(
             book_slug=f"subject:{folder_name}",
-            filename=safe_name,
+            filename=safe_rel,
             path=str(note_path),
             exists=False,
             content="",
@@ -899,7 +1008,7 @@ def read_subject_note(
     updated_at = datetime.fromtimestamp(note_path.stat().st_mtime, tz=timezone.utc).isoformat()
     return NoteDocument(
         book_slug=f"subject:{folder_name}",
-        filename=safe_name,
+        filename=safe_rel,
         path=str(note_path),
         exists=True,
         content=content,
@@ -914,32 +1023,245 @@ def save_subject_note(
     filename: str,
     content: str,
 ) -> NoteDocument:
-    """Save a Markdown note directly into `<vault>/<subdir>/<subject>/` and refresh Subject MOC & Dashboard."""
+    """Save a Markdown note directly into `<vault>/<subdir>/<subject>/` (supports nested folders)."""
     subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
-    safe_name = _validate_single_segment_name(filename, "note filename")
-    if not safe_name.endswith(".md"):
-        safe_name += ".md"
+    safe_rel = _validate_rel_subpath(filename, "note filename")
+    if not safe_rel.endswith(".md"):
+        safe_rel += ".md"
 
-    subject_dir.mkdir(parents=True, exist_ok=True)
-    note_path = (subject_dir / safe_name).resolve()
-    if not note_path.is_relative_to(subject_dir.resolve()):
+    subject_resolved = subject_dir.resolve()
+    note_path = (subject_resolved / safe_rel).resolve()
+    if not note_path.is_relative_to(subject_resolved):
         raise ValueError(f"Invalid note path: {filename!r}")
 
+    note_path.parent.mkdir(parents=True, exist_ok=True)
     normalized = content.rstrip() + "\n"
     note_path.write_text(normalized, encoding="utf-8")
 
-    from ai_learning.notes.obsidian import refresh_subject_mocs
-
-    vault = Path(cfg.obsidian_vault_path).expanduser().resolve()
     moc_filename = f"00-{folder_name}-MOC.md"
-    refresh_subject_mocs(
-        vault_path=vault,
-        subdir=cfg.obsidian_subdir,
-        subject_name=folder_name,
-        rebuild_subject_moc=(safe_name != moc_filename),
+    _refresh_subject_mocs_safe(
+        cfg,
+        folder_name,
+        rebuild_subject_moc=(safe_rel != moc_filename),
     )
+    return read_subject_note(cfg, folder_name, safe_rel)
 
-    return read_subject_note(cfg, folder_name, safe_name)
+
+def create_subject_folder(
+    cfg: AppConfig,
+    subject: str,
+    folder_path: str,
+) -> dict[str, Any]:
+    """Create a subfolder (supports nested paths) inside `<vault>/<subdir>/<subject>/`."""
+    subject_dir, folder_name, rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_rel = _validate_rel_subpath(folder_path, "folder path")
+    if any(seg.lower() == "assets" for seg in safe_rel.split("/")):
+        raise ValueError("文件夹名称不能使用保留名 assets")
+
+    subject_resolved = subject_dir.resolve()
+    target_dir = (subject_resolved / safe_rel).resolve()
+    if not target_dir.is_relative_to(subject_resolved) or target_dir == subject_resolved:
+        raise ValueError(f"Invalid folder path: {folder_path!r}")
+    if target_dir.exists() and not target_dir.is_dir():
+        raise ValueError("同名文件已存在，无法创建文件夹")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    return {
+        "subject": folder_name,
+        "path": safe_rel,
+        "rel_path": f"{rel_dir}/{safe_rel}" if rel_dir else safe_rel,
+    }
+
+
+def rename_subject_folder(
+    cfg: AppConfig,
+    subject: str,
+    old_path: str,
+    new_path: str,
+) -> dict[str, Any]:
+    """Rename or move a subfolder inside `<vault>/<subdir>/<subject>/`."""
+    subject_dir, folder_name, rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_old = _validate_rel_subpath(old_path, "old folder path")
+    safe_new = _validate_rel_subpath(new_path, "new folder path")
+    if any(seg.lower() == "assets" for seg in safe_new.split("/")):
+        raise ValueError("文件夹名称不能使用保留名 assets")
+
+    subject_resolved = subject_dir.resolve()
+    old_dir = (subject_resolved / safe_old).resolve()
+    new_dir = (subject_resolved / safe_new).resolve()
+    if (
+        not old_dir.is_relative_to(subject_resolved)
+        or not new_dir.is_relative_to(subject_resolved)
+        or old_dir == subject_resolved
+        or new_dir == subject_resolved
+    ):
+        raise ValueError("非法的文件夹路径")
+    if not old_dir.is_dir():
+        raise FileNotFoundError(f"文件夹不存在：{safe_old}")
+    if old_dir == new_dir:
+        return {
+            "subject": folder_name,
+            "old_path": safe_old,
+            "new_path": safe_new,
+            "rel_path": f"{rel_dir}/{safe_new}" if rel_dir else safe_new,
+        }
+    if new_dir.is_relative_to(old_dir):
+        raise ValueError("不能将文件夹移动到自身子目录中")
+    if new_dir.exists():
+        raise FileExistsError(f"目标文件夹已存在：{safe_new}")
+
+    new_dir.parent.mkdir(parents=True, exist_ok=True)
+    old_dir.rename(new_dir)
+    _refresh_subject_mocs_safe(cfg, folder_name, rebuild_subject_moc=True)
+    return {
+        "subject": folder_name,
+        "old_path": safe_old,
+        "new_path": safe_new,
+        "rel_path": f"{rel_dir}/{safe_new}" if rel_dir else safe_new,
+    }
+
+
+def delete_subject_folder(
+    cfg: AppConfig,
+    subject: str,
+    folder_path: str,
+    *,
+    recursive: bool = False,
+) -> dict[str, Any]:
+    """Delete a subfolder inside `<vault>/<subdir>/<subject>/`."""
+    subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_rel = _validate_rel_subpath(folder_path, "folder path")
+
+    subject_resolved = subject_dir.resolve()
+    target_dir = (subject_resolved / safe_rel).resolve()
+    if not target_dir.is_relative_to(subject_resolved) or target_dir == subject_resolved:
+        raise ValueError(f"Invalid folder path: {folder_path!r}")
+    if not target_dir.exists() or not target_dir.is_dir():
+        raise FileNotFoundError(f"文件夹不存在：{safe_rel}")
+
+    entries = [p for p in target_dir.rglob("*") if not p.name.startswith(".")]
+    note_count = sum(1 for p in entries if p.is_file() and p.suffix.lower() == ".md")
+    if entries and not recursive:
+        raise ValueError(f"文件夹非空（含 {note_count} 篇笔记），请确认删除")
+
+    shutil.rmtree(target_dir)
+    _refresh_subject_mocs_safe(cfg, folder_name, rebuild_subject_moc=True)
+    return {
+        "subject": folder_name,
+        "deleted": safe_rel,
+        "removed_notes": note_count,
+    }
+
+
+def create_subject_note(
+    cfg: AppConfig,
+    subject: str,
+    note_path: str,
+    *,
+    title: str | None = None,
+    content: str | None = None,
+) -> NoteDocument:
+    """Create a new Markdown note (with clean Obsidian frontmatter) at root or inside a subfolder."""
+    subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_rel = _validate_rel_subpath(note_path, "note path")
+    if not safe_rel.endswith(".md"):
+        safe_rel += ".md"
+
+    subject_resolved = subject_dir.resolve()
+    target = (subject_resolved / safe_rel).resolve()
+    if not target.is_relative_to(subject_resolved):
+        raise ValueError(f"Invalid note path: {note_path!r}")
+    if target.exists():
+        raise FileExistsError(f"同名笔记已存在：{safe_rel}")
+
+    display_title = (title or "").strip() or Path(safe_rel).stem
+    if content is None:
+        today = date.today().isoformat()
+        body = (
+            "---\n"
+            f"subject: {folder_name}\n"
+            "mastery: 待复习\n"
+            f"updated: {today}\n"
+            "tags:\n"
+            "  - AI复习笔记\n"
+            f"  - AI复习笔记/{folder_name}\n"
+            "---\n\n"
+            f"# {display_title}\n\n"
+            "## 个人批注与错题补充\n"
+            "<!-- user-notes:start -->\n\n"
+            "<!-- user-notes:end -->\n"
+        )
+    else:
+        body = content.rstrip() + "\n"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body, encoding="utf-8")
+    _refresh_subject_mocs_safe(cfg, folder_name, rebuild_subject_moc=True)
+    return read_subject_note(cfg, folder_name, safe_rel)
+
+
+def move_subject_note(
+    cfg: AppConfig,
+    subject: str,
+    old_path: str,
+    new_path: str,
+) -> NoteDocument:
+    """Rename or move a standalone `.md` note within `<vault>/<subdir>/<subject>/`."""
+    subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_old = _validate_rel_subpath(old_path, "old note path")
+    safe_new = _validate_rel_subpath(new_path, "new note path")
+    if not safe_old.endswith(".md"):
+        safe_old += ".md"
+    if not safe_new.endswith(".md"):
+        safe_new += ".md"
+
+    moc_filename = f"00-{folder_name}-MOC.md"
+    if safe_old == moc_filename:
+        raise ValueError("不能移动或重命名学科总览 MOC")
+
+    subject_resolved = subject_dir.resolve()
+    src = (subject_resolved / safe_old).resolve()
+    dst = (subject_resolved / safe_new).resolve()
+    if not src.is_relative_to(subject_resolved) or not dst.is_relative_to(subject_resolved):
+        raise ValueError("非法的笔记路径")
+    if not src.is_file():
+        raise FileNotFoundError(f"笔记不存在：{safe_old}")
+    if src == dst:
+        return read_subject_note(cfg, folder_name, safe_new)
+    if dst.exists():
+        raise FileExistsError(f"目标路径已存在同名笔记：{safe_new}")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dst)
+    _refresh_subject_mocs_safe(cfg, folder_name, rebuild_subject_moc=True)
+    return read_subject_note(cfg, folder_name, safe_new)
+
+
+def delete_subject_note(
+    cfg: AppConfig,
+    subject: str,
+    note_path: str,
+) -> dict[str, Any]:
+    """Delete a standalone `.md` note inside `<vault>/<subdir>/<subject>/`."""
+    subject_dir, folder_name, _rel_dir = _resolve_obsidian_subject_dir(cfg, subject)
+    safe_rel = _validate_rel_subpath(note_path, "note path")
+    if not safe_rel.endswith(".md"):
+        safe_rel += ".md"
+
+    moc_filename = f"00-{folder_name}-MOC.md"
+    if safe_rel == moc_filename:
+        raise ValueError("不能删除学科总览 MOC")
+
+    subject_resolved = subject_dir.resolve()
+    target = (subject_resolved / safe_rel).resolve()
+    if not target.is_relative_to(subject_resolved):
+        raise ValueError(f"Invalid note path: {note_path!r}")
+    if not target.is_file():
+        raise FileNotFoundError(f"笔记不存在：{safe_rel}")
+
+    target.unlink()
+    _refresh_subject_mocs_safe(cfg, folder_name, rebuild_subject_moc=True)
+    return {"subject": folder_name, "deleted": safe_rel}
 
 
 def _subject_storage_dir(subjects_dir: Path, subject: str) -> Path:
@@ -953,6 +1275,186 @@ def _subject_storage_dir(subjects_dir: Path, subject: str) -> Path:
     if not target.is_relative_to(base):
         raise ValueError(f"Invalid subject storage key: {subject!r}")
     return target
+
+
+def _collect_all_folder_ancestors(paths: list[str]) -> list[str]:
+    result: set[str] = set()
+    for raw in paths:
+        clean = (raw or "").strip().replace("\\", "/").strip("/")
+        if not clean:
+            continue
+        parts = [p.strip() for p in clean.split("/") if p.strip()]
+        acc = ""
+        for part in parts:
+            acc = f"{acc}/{part}" if acc else part
+            result.add(acc)
+    return sorted(result)
+
+
+def _source_folders_file(subjects_dir: Path, subject: str) -> Path:
+    return _subject_storage_dir(subjects_dir, subject) / "source_folders.json"
+
+
+def load_source_folders(subjects_dir: Path, subject: str) -> list[str]:
+    path = _source_folders_file(subjects_dir, subject)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        raw_list = data.get("folders") if isinstance(data, dict) else []
+        if not isinstance(raw_list, list):
+            return []
+        return _collect_all_folder_ancestors([str(x) for x in raw_list if isinstance(x, str)])
+    except Exception:
+        return []
+
+
+def _save_source_folders(subjects_dir: Path, subject: str, folders: list[str]) -> list[str]:
+    normalized = _collect_all_folder_ancestors(folders)
+    path = _source_folders_file(subjects_dir, subject)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"folders": normalized}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return normalized
+
+
+def create_source_folder(
+    subjects_dir: Path,
+    subject: str,
+    folder_path: str,
+) -> dict[str, Any]:
+    safe_rel = _validate_rel_subpath(folder_path, "source folder path")
+    existing = load_source_folders(subjects_dir, subject)
+    updated = _save_source_folders(subjects_dir, subject, [*existing, safe_rel])
+    return {"subject": subject, "path": safe_rel, "source_folders": updated}
+
+
+def _rewrite_subject_book_folders(
+    books_dir: Path,
+    subject: str,
+    transform: Any,
+) -> int:
+    if not books_dir.is_dir():
+        return 0
+    norm_subj = sanitize_filename((subject or "").strip(), fallback="未分类")
+    changed = 0
+    for book_dir in books_dir.iterdir():
+        meta_path = book_dir / "meta.json"
+        if not book_dir.is_dir() or not meta_path.is_file():
+            continue
+        try:
+            meta = BookMetadata.model_validate_json(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        b_subj = (meta.subject or "").strip() or "未分类"
+        if b_subj != subject and sanitize_filename(b_subj, fallback="未分类") != norm_subj:
+            continue
+        next_folder = transform(meta.source_folder or "")
+        if next_folder != (meta.source_folder or ""):
+            meta.source_folder = next_folder
+            meta.updated_at = datetime.now(timezone.utc).isoformat()
+            meta_path.write_text(meta.model_dump_json(indent=2), encoding="utf-8")
+            changed += 1
+    return changed
+
+
+def rename_source_folder(
+    subjects_dir: Path,
+    books_dir: Path,
+    subject: str,
+    old_path: str,
+    new_path: str,
+) -> dict[str, Any]:
+    safe_old = _validate_rel_subpath(old_path, "old source folder path")
+    safe_new = _validate_rel_subpath(new_path, "new source folder path")
+    if safe_new == safe_old:
+        return {
+            "subject": subject,
+            "old_path": safe_old,
+            "new_path": safe_new,
+            "source_folders": load_source_folders(subjects_dir, subject),
+        }
+    if safe_new.startswith(f"{safe_old}/"):
+        raise ValueError("不能将文件夹移动到自身子目录中")
+
+    existing = load_source_folders(subjects_dir, subject)
+    if safe_new in existing:
+        raise FileExistsError(f"目标文件夹已存在：{safe_new}")
+
+    def _remap(val: str) -> str:
+        if val == safe_old:
+            return safe_new
+        if val.startswith(f"{safe_old}/"):
+            return f"{safe_new}{val[len(safe_old):]}"
+        return val
+
+    remapped_folders = [_remap(f) for f in existing]
+    if safe_new not in remapped_folders:
+        remapped_folders.append(safe_new)
+    updated = _save_source_folders(subjects_dir, subject, remapped_folders)
+    moved_books = _rewrite_subject_book_folders(books_dir, subject, _remap)
+    return {
+        "subject": subject,
+        "old_path": safe_old,
+        "new_path": safe_new,
+        "moved_books": moved_books,
+        "source_folders": updated,
+    }
+
+
+def delete_source_folder(
+    subjects_dir: Path,
+    books_dir: Path,
+    subject: str,
+    folder_path: str,
+) -> dict[str, Any]:
+    """Delete a source folder (and nested subfolders), safely lifting any contained sources to its parent."""
+    safe_rel = _validate_rel_subpath(folder_path, "source folder path")
+    parent_folder = safe_rel.rsplit("/", 1)[0] if "/" in safe_rel else ""
+
+    existing = load_source_folders(subjects_dir, subject)
+    remaining = [
+        f for f in existing if f != safe_rel and not f.startswith(f"{safe_rel}/")
+    ]
+    updated = _save_source_folders(subjects_dir, subject, remaining)
+
+    def _lift(val: str) -> str:
+        if val == safe_rel or val.startswith(f"{safe_rel}/"):
+            return parent_folder
+        return val
+
+    lifted_books = _rewrite_subject_book_folders(books_dir, subject, _lift)
+    return {
+        "subject": subject,
+        "deleted": safe_rel,
+        "lifted_books": lifted_books,
+        "source_folders": updated,
+    }
+
+
+def move_book_source_folder(
+    subjects_dir: Path,
+    books_dir: Path,
+    slug: str,
+    folder_path: str,
+) -> BookMetadata:
+    """Assign a parsed book/source to a virtual folder (empty string moves to subject root)."""
+    safe_rel = _validate_rel_subpath(folder_path, "source folder path", allow_empty=True)
+    meta_path = books_dir / slug / "meta.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"资料不存在：{slug}")
+    meta = BookMetadata.model_validate_json(meta_path.read_text(encoding="utf-8"))
+    meta.source_folder = safe_rel
+    meta.updated_at = datetime.now(timezone.utc).isoformat()
+    meta_path.write_text(meta.model_dump_json(indent=2), encoding="utf-8")
+
+    if safe_rel:
+        existing = load_source_folders(subjects_dir, meta.subject)
+        if safe_rel not in existing:
+            _save_source_folders(subjects_dir, meta.subject, [*existing, safe_rel])
+    return meta
 
 
 def load_subject_chat_history(subjects_dir: Path, subject: str) -> list[dict[str, Any]]:
@@ -1050,9 +1552,12 @@ def build_terminal_skill_prompt(
         f"- 教材：`{book.title}` (slug: `{book.slug}`)",
         f"- 资料类型：`{source_kind_label}` (`{source_kind}`)",
         f"- 学科：`{subject_name}`" + (f" · 课程/细分专题：`{course_name}`" if course_name else ""),
-        NOTE_WRITING_RULE,
-        f"- 学科笔记模板：`{template_path}`（请按此模板结构撰写）",
+        f"- 写作总纲：`.agents/skills/pdf-review-notes/references/note-template.md`",
+        f"- 学科笔记模板：`{template_path}`",
     ]
+    supplement_path = get_subject_supplement_path(subject_name)
+    if supplement_path:
+        lines.append(f"- 学科专题补充：`{supplement_path}`")
     if source_kind in ("slides", "single_chapter"):
         lines.append(
             "- 自适应模式规范：`.agents/skills/pdf-review-notes/references/adaptive-modes.md`（严禁按页流水账，将碎片要点/讲者备注融合为连贯单篇复习笔记）"
@@ -1065,7 +1570,11 @@ def build_terminal_skill_prompt(
             f"- Frontmatter 必须包含 `subject: \"{subject_name}\"`"
             + (f"、`course: \"{course_name}\"`" if course_name else "")
             + f"、`source_kind: {source_kind}`、嵌套标签 `{nested_tag}`；知识点末尾（紧接 `## 导航与延伸` / `## 个人批注与错题补充` 之前）必须包含 `## 引用资料` 小节，据实列出实际查阅的资料标题（`《...》`）、页码/Slide 范围及 `[[...]]` 关联笔记（严禁编造未读取的文件）；文末保留 `## 个人批注与错题补充` 及 `<!-- user-notes:start -->` / `<!-- user-notes:end -->` 标记（以便同步 Obsidian 时无损保留手写批注与掌握度）。",
-            "- 写作质量（知识点总结框架 · 层次性 / 逻辑性 / 可读性 & 正文零页码干扰）：① 层次性：标题一律使用学科规范的知识点名词 + 清晰数字编号（如 `## 1. 数据库系统概述` → `### 1.1 基本概念`），**严禁**博客式 `为什么需要…` / `如何理解…` / `从 A 到 B：…` 问句/抒情标题与散文过渡废话，严守 `H1 → H2（4–6 个核心知识板块）→ H3` 三级骨架，同级超 6 条按维度分组，核心板块可标 `★`、非核心拓展收进 `> [!info]-`、易错点入 `> [!warning]`、自测解析沉降进 `> [!question]-`；② 逻辑性：遵循学科知识体系，章首用 1 张精炼树状知识框架 Mermaid 图（3–4 层关键词）统领全局（专项图放对应知识点下），各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」闭环展开；③ 可读性（克制加粗 · 视觉降噪）：以树状要点列表为主，条目前短词条加粗，正文与表格克制加粗、绝不整句乱加粗（单段 ≤ 2–3 行），2 项以上并列阶段/模型/机制/易混概念优先用同维度对比矩阵表，克制使用 Callout；**严禁满篇加粗（克制使用 `**...**`）**——列表项仅加粗条目前的短词条名（如 `- **实体**：...`），条文解释内默认用正常字体，切忌一句多处或整句加粗；表格单元格正文原则上不加粗（仅首列词条名可按需加粗，其余列保持常规字体）；段落、Callout 与自测解析每段最多只对 1 个真正核心的辨析词点睛加粗，避免「全都是重点 = 没有重点」；④ **正文标题、段落、表格、图解与自测解析中严禁穿插 `(Slide N)`、`(P12)`、`(补充·Slide N)`、`（对应原书 P6）` 等页码标记**，所有资料来源统一汇总在文末 `## 引用资料`。",
+            NOTE_WRITING_RULE,
+            SCOPE_AND_COVERAGE_RULE,
+            WRITING_FRAMEWORK_RULE,
+            CODE_STYLE_RULE,
+            VISUALIZATION_RULE,
         ]
     )
     if chapter.formula_heavy_pages or chapter.scanned_pages:
@@ -1147,7 +1656,7 @@ def build_merge_supplement_prompt(
             f"3. **正文零页码干扰，文末 `## 引用资料` 统一汇总**：融合补充资料时，**严禁**在正文标题、段落、要点、图解或自测解析中穿插 `(补充·Slide N)`、`(习题·P3)`、`(Slide N)`、`(P12)`、`（对应原书 P6）` 等行内页码标记，避免破坏行文流畅度与结构美感；在知识点末尾（紧接 `## 导航与延伸` / `## 个人批注与错题补充` 之前）的 `## 引用资料` 小节中据实保留主资料并统一追加本次补充资料《{supplement.title}》的标题与涵盖范围（严禁编造未读取的文件）。",
             "4. **补充考点与主动回忆卡片**：将补充资料强调的高频考点/易错陷阱用 `> [!warning] 补充考点` 突出；将典型例题、习题或真题整理为新的 Obsidian 折叠自测题（`> [!question]- 补充自测：...`）。",
             "5. **公式与图示准确**：所有公式使用标准 LaTeX（`$...$` / `$$...$$`），不编造补充资料中不存在的题干或结论。",
-            "6. **守护知识点总结框架（层次性 · 逻辑性 · 可读性）**：融合后保持纯名词 + 数字编号的 `H1 → H2（4–6 个核心知识板块）→ H3` 树状大纲（严禁引入博客式 `为什么需要…` / `如何理解…` / `从 A 到 B：…` 问句/抒情标题与散文过渡废话），各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」闭环展开；以树状要点列表为主，条目前短词条加粗，正文与表格克制加粗、绝不整句乱加粗（单段 ≤ 2–3 行；**严禁满篇加粗**：列表项仅加粗条目前的短词条名、条文解释默认用正常字体，表格单元格正文原则上不加粗、仅首列词条名可按需加粗，段落/Callout/自测解析每段最多只对 1 个核心辨析词点睛加粗，避免「全都是重点 = 没有重点」），2 项以上并列优先用同维度对比矩阵表，同级超 6 条按维度分组，非核心拓展收进 `> [!info]-` 并克制使用 Callout，严禁破坏原有编号层次或产生文字墙。",
+            f"6. **统一写作规范**：{SCOPE_AND_COVERAGE_RULE} {WRITING_FRAMEWORK_RULE} {CODE_STYLE_RULE}",
         ]
     )
 

@@ -25,13 +25,19 @@ import type {
   ObsidianStatus,
   ObsidianSyncResult,
   OcrMode,
+  ParsedLearnPlan,
+  PersistedQuestionAnswer,
+  ProbeSummary,
   PublicConfig,
   SnapshotMeta,
   SplitSupplementResult,
   SubjectDirectory,
+  SubjectLearnerMemory,
   TaxonomyConfig,
+  TeachPhase,
   TemplateProfile,
   ThreadMeta,
+  ThreadMode,
   ThreadRecord,
   UploadSourceKind,
 } from './types';
@@ -146,13 +152,22 @@ export async function createSubject(
   });
 }
 
+function encodePathSegments(path: string): string {
+  return path
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
 export async function fetchSubjectNote(
   subject: string,
   filename: string,
   signal?: AbortSignal
 ): Promise<NoteDocument> {
   const data = await apiFetch<{ note: NoteDocument }>(
-    `/api/subjects/${encodeURIComponent(subject)}/notes/${encodeURIComponent(filename)}`, { signal }
+    `/api/subjects/${encodeURIComponent(subject)}/notes/${encodePathSegments(filename)}`,
+    { signal }
   );
   return data.note;
 }
@@ -163,7 +178,7 @@ export async function saveSubjectNote(
   content: string
 ): Promise<NoteDocument> {
   const data = await apiFetch<{ note: NoteDocument }>(
-    `/api/subjects/${encodeURIComponent(subject)}/notes/${encodeURIComponent(filename)}`,
+    `/api/subjects/${encodeURIComponent(subject)}/notes/${encodePathSegments(filename)}`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -171,6 +186,132 @@ export async function saveSubjectNote(
     }
   );
   return data.note;
+}
+
+export async function createSubjectFolder(
+  subject: string,
+  path: string
+): Promise<{ folder: { subject: string; path: string; rel_path: string }; subjects: SubjectDirectory[] }> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/folders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+}
+
+export async function renameSubjectFolder(
+  subject: string,
+  oldPath: string,
+  newPath: string
+): Promise<{ folder: { subject: string; old_path: string; new_path: string }; subjects: SubjectDirectory[] }> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/folders/rename`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+  });
+}
+
+export async function deleteSubjectFolder(
+  subject: string,
+  folderPath: string,
+  recursive = false
+): Promise<{ result: { deleted: string; removed_notes: number }; subjects: SubjectDirectory[] }> {
+  const qs = recursive ? '?recursive=true' : '';
+  return apiFetch(
+    `/api/subjects/${encodeURIComponent(subject)}/folders/${encodePathSegments(folderPath)}${qs}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function createSubjectNote(
+  subject: string,
+  path: string,
+  title?: string
+): Promise<{ note: NoteDocument; subjects: SubjectDirectory[] }> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/notes/create`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, title }),
+  });
+}
+
+export async function moveSubjectNote(
+  subject: string,
+  oldPath: string,
+  newPath: string
+): Promise<{ note: NoteDocument; subjects: SubjectDirectory[] }> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/notes/move`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+  });
+}
+
+export async function deleteSubjectNote(
+  subject: string,
+  notePath: string
+): Promise<{ result: { deleted: string }; subjects: SubjectDirectory[] }> {
+  return apiFetch(
+    `/api/subjects/${encodeURIComponent(subject)}/notes/${encodePathSegments(notePath)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function createSourceFolder(
+  subject: string,
+  path: string
+): Promise<{ folder: { subject: string; path: string }; subjects: SubjectDirectory[] }> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/source-folders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+}
+
+export async function renameSourceFolder(
+  subject: string,
+  oldPath: string,
+  newPath: string
+): Promise<{
+  folder: { subject: string; old_path: string; new_path: string };
+  subjects: SubjectDirectory[];
+  books: BookSummary[];
+}> {
+  return apiFetch(`/api/subjects/${encodeURIComponent(subject)}/source-folders/rename`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_path: oldPath, new_path: newPath }),
+  });
+}
+
+export async function deleteSourceFolder(
+  subject: string,
+  folderPath: string
+): Promise<{
+  result: { deleted: string; lifted_books: number };
+  subjects: SubjectDirectory[];
+  books: BookSummary[];
+}> {
+  return apiFetch(
+    `/api/subjects/${encodeURIComponent(subject)}/source-folders/${encodePathSegments(folderPath)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function moveBookSourceFolder(
+  slug: string,
+  folderPath: string
+): Promise<{
+  slug: string;
+  source_folder: string;
+  subjects: SubjectDirectory[];
+  books: BookSummary[];
+}> {
+  return apiFetch(`/api/books/${encodeURIComponent(slug)}/source-folder`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: folderPath }),
+  });
 }
 
 export async function fetchSubjectChat(subject: string): Promise<ChatMessage[]> {
@@ -518,6 +659,9 @@ export interface StreamChatCallbacks {
     cli_model?: string | null;
     cli_model_label?: string | null;
     thread?: ThreadMeta | null;
+    learning_plan?: ParsedLearnPlan | null;
+    probe_summary?: ProbeSummary | null;
+    teach_phase?: TeachPhase;
   }) => void;
   onError?: (detail: string) => void;
 }
@@ -664,6 +808,18 @@ async function consumeSseChatStream(
           parsed.thread && typeof parsed.thread === 'object'
             ? (parsed.thread as ThreadMeta)
             : null,
+        learning_plan:
+          parsed.learning_plan && typeof parsed.learning_plan === 'object'
+            ? (parsed.learning_plan as ParsedLearnPlan)
+            : null,
+        probe_summary:
+          parsed.probe_summary && typeof parsed.probe_summary === 'object'
+            ? (parsed.probe_summary as ProbeSummary)
+            : null,
+        teach_phase:
+          parsed.teach_phase === 'probing' || parsed.teach_phase === 'teaching'
+            ? parsed.teach_phase
+            : undefined,
       });
     } else if (eventName === 'error') {
       callbacks.onError?.(String(parsed.detail ?? '生成回复失败'));
@@ -760,6 +916,7 @@ export interface ThreadChatPayload {
   extra_refs?: ExtraContextRef[];
   screenshots?: string[];
   client_message_id?: string;
+  mode?: ThreadMode;
 }
 
 export async function fetchThreads(): Promise<ThreadMeta[]> {
@@ -770,6 +927,7 @@ export async function fetchThreads(): Promise<ThreadMeta[]> {
 export async function createThread(payload?: {
   title?: string;
   subject?: string;
+  mode?: ThreadMode;
 }): Promise<ThreadRecord> {
   const data = await apiFetch<{ thread: ThreadRecord }>('/api/threads', {
     method: 'POST',
@@ -799,6 +957,190 @@ export async function renameThread(
     }
   );
   return data.thread;
+}
+
+export async function updateThreadMode(
+  threadId: string,
+  mode: ThreadMode
+): Promise<ThreadMeta> {
+  const data = await apiFetch<{ thread: ThreadMeta }>(
+    `/api/threads/${encodeURIComponent(threadId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    }
+  );
+  return data.thread;
+}
+
+export async function updateThreadPhase(
+  threadId: string,
+  teachPhase: TeachPhase
+): Promise<ThreadMeta> {
+  const data = await apiFetch<{ thread: ThreadMeta }>(
+    `/api/threads/${encodeURIComponent(threadId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ teach_phase: teachPhase }),
+    }
+  );
+  return data.thread;
+}
+
+export async function saveThreadAnswer(
+  threadId: string,
+  questionKey: string,
+  answer: PersistedQuestionAnswer
+): Promise<{ thread: ThreadRecord; memory?: SubjectLearnerMemory }> {
+  return apiFetch<{ thread: ThreadRecord; memory?: SubjectLearnerMemory }>(
+    `/api/threads/${encodeURIComponent(threadId)}/answers`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question_key: questionKey, answer }),
+    }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Persistent Subject Learner Memory & Side-Chat Clarification API
+// ---------------------------------------------------------------------------
+
+export async function fetchSubjectMemory(
+  subject: string
+): Promise<SubjectLearnerMemory> {
+  const key = subject.trim() || '__general__';
+  const data = await apiFetch<{ memory: SubjectLearnerMemory }>(
+    `/api/subjects/${encodeURIComponent(key)}/memory`
+  );
+  return data.memory;
+}
+
+export async function resolveSubjectReviewItem(
+  subject: string,
+  itemId: string
+): Promise<SubjectLearnerMemory> {
+  const key = subject.trim() || '__general__';
+  const data = await apiFetch<{ memory: SubjectLearnerMemory }>(
+    `/api/subjects/${encodeURIComponent(key)}/memory/review/${encodeURIComponent(itemId)}/resolve`,
+    { method: 'POST' }
+  );
+  return data.memory;
+}
+
+export async function deleteSubjectConcept(
+  subject: string,
+  conceptId: string
+): Promise<SubjectLearnerMemory> {
+  const key = subject.trim() || '__general__';
+  const data = await apiFetch<{ memory: SubjectLearnerMemory }>(
+    `/api/subjects/${encodeURIComponent(key)}/memory/concepts/${encodePathSegments(conceptId)}`,
+    { method: 'DELETE' }
+  );
+  return data.memory;
+}
+
+export async function clearSubjectMemory(
+  subject: string
+): Promise<SubjectLearnerMemory> {
+  const key = subject.trim() || '__general__';
+  const data = await apiFetch<{ memory: SubjectLearnerMemory }>(
+    `/api/subjects/${encodeURIComponent(key)}/memory`,
+    { method: 'DELETE' }
+  );
+  return data.memory;
+}
+
+export async function streamSubjectSideChat(
+  subject: string,
+  payload: {
+    question: string;
+    cli_agent?: string;
+    cli_model?: string;
+    active_note_title?: string;
+    recent_exchanges?: Array<{ role: string; content: string }>;
+  },
+  callbacks: {
+    onToken?: (delta: string) => void;
+    onDone?: (text: string) => void;
+    onError?: (detail: string) => void;
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  const key = subject.trim() || '__general__';
+  const res = await fetch(`/api/subjects/${encodeURIComponent(key)}/side-chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res));
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    callbacks.onError?.('无法读取流式响应');
+    return;
+  }
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let receivedDone = false;
+
+  const processBlock = (rawBlock: string) => {
+    const lines = rawBlock.split('\n');
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (eventName === 'token') {
+      const delta = typeof parsed.delta === 'string' ? parsed.delta : '';
+      if (delta) callbacks.onToken?.(delta);
+    } else if (eventName === 'done') {
+      receivedDone = true;
+      callbacks.onDone?.(typeof parsed.text === 'string' ? parsed.text : '');
+    } else if (eventName === 'error') {
+      receivedDone = true;
+      callbacks.onError?.(
+        typeof parsed.detail === 'string' ? parsed.detail : '旁路提问出错'
+      );
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf('\n\n');
+    while (idx !== -1) {
+      const block = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 2);
+      if (block) processBlock(block);
+      idx = buffer.indexOf('\n\n');
+    }
+  }
+  if (buffer.trim()) {
+    processBlock(buffer.trim());
+  }
+  if (!receivedDone) {
+    callbacks.onDone?.('');
+  }
 }
 
 export async function deleteThread(

@@ -20,7 +20,12 @@ from ai_learning.agents import drivers as cli_drivers
 from ai_learning.agents.drivers import LOCAL_CLI_IDS
 from ai_learning.agents.transport import ActiveProcessRegistry, active_processes
 from ai_learning.config import AppConfig, load_config, public_config_view
-from ai_learning.teaching import NOTE_WRITING_RULE
+from ai_learning.teaching import (
+    CODE_STYLE_RULE,
+    NOTE_WRITING_RULE,
+    SCOPE_AND_COVERAGE_RULE,
+    WRITING_FRAMEWORK_RULE,
+)
 from ai_learning.llm.client import extract_canvas_markdown, stream_review_chat
 from ai_learning.notes.manager import (
     get_chapter_content,
@@ -170,7 +175,7 @@ def _build_default_merge_prompt(
             "  1. 完整保留原有已整理的知识点、结构、Frontmatter `mastery` 状态以及文末 `<!-- user-notes:start -->` ... `<!-- user-notes:end -->` 手写批注区。",
             "  2. 按首次学习的顺序补齐前置概念，并用原案例解释新增条件会改变哪一步。将补充资料的新增考点、例题、推导与插图有机融入对应章节；**正文标题、段落、要点、图解与自测解析中严禁穿插 `(补充·Slide N)`、`(习题·P3)`、`(P12)` 等行内页码标记**，所有主资料与本次补充资料的标题及涵盖范围统一汇总在知识点末尾（紧接 `## 导航与延伸` / `## 个人批注与错题补充` 之前）的 `## 引用资料` 小节中（绝不编造未读取的文件）。",
             "  3. 用 `> [!warning] 补充考点` 与折叠自测题 `> [!question]-` 突出新增高频考点。",
-            "  4. 融合后严格遵循「知识点总结框架」（层次性 · 逻辑性 · 可读性）：标题一律用学科规范知识点名词 + 数字编号，维持 `H1 → H2（4–6 个核心知识板块）→ H3` 树状大纲（严禁博客式 `为什么需要…` / `如何理解…` / `从 A 到 B：…` 问句/抒情标题与散文过渡废话）；各知识点按「定义/本质 → 分类/构成 → 核心规则/原理/公式 → 优缺点与适用边界」闭环展开；以树状要点列表为主，条目前短词条加粗，正文与表格克制加粗、绝不整句乱加粗（单段 ≤ 2–3 行；**严禁满篇加粗**：条文解释默认用正常字体、表格单元格正文原则上不加粗、段落/Callout/自测解析每段最多 1 个辨析词点睛），2 项以上并列用同维度对比矩阵表、同级超 6 条按维度分组，非核心拓展入 `> [!info]-`、克制使用 Callout，杜绝文末堆砌与文字墙。",
+            f"  4. {SCOPE_AND_COVERAGE_RULE} {WRITING_FRAMEWORK_RULE} {CODE_STYLE_RULE}",
             "  5. 完成后用简洁中文总结新增了哪些内容。",
         ]
     )

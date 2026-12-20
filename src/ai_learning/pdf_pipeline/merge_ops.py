@@ -37,8 +37,10 @@ def _utc_now_iso() -> str:
 
 
 def _find_source_file(directory: Path) -> Path | None:
-    """Locate `source.pdf` or `source.pptx` inside `directory` (including symlinks)."""
-    for ext in (".pdf", ".pptx"):
+    """Locate `source.<ext>` inside `directory` (including symlinks) across all supported formats."""
+    from .formats import SUPPORTED_SOURCE_EXTENSIONS_TUPLE
+
+    for ext in SUPPORTED_SOURCE_EXTENSIONS_TUPLE:
         cand = directory / f"source{ext}"
         if cand.is_symlink() or cand.is_file():
             return cand

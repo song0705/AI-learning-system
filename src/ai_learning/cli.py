@@ -286,7 +286,10 @@ def cmd_inspect(
 
 @app.command("parse")
 def cmd_parse(
-    material: Path = typer.Argument(..., help="待解析的 PDF (.pdf) 或 PowerPoint (.pptx) 文件路径"),
+    material: Path = typer.Argument(
+        ...,
+        help="待解析的学习资料文件路径（支持 .pdf/.pptx/.md/.docx/.txt/.ipynb/.html/.tex/.rst/.csv 及图片）",
+    ),
     book: Optional[str] = typer.Option(None, "--book", "-b", help="自定义资料 slug 目录名"),
     title: Optional[str] = typer.Option(None, "--title", "-t", help="自定义资料标题"),
     subject: str = typer.Option(
@@ -432,7 +435,10 @@ def cmd_parse(
 @app.command("append")
 def cmd_append(
     book: str = typer.Argument(..., help="已有主资料的 slug（可通过 `uv run study list` 查看）"),
-    file: Path = typer.Argument(..., help="待追加的补充 PDF (.pdf) 或 PowerPoint (.pptx) 文件路径"),
+    file: Path = typer.Argument(
+        ...,
+        help="待追加的补充资料文件路径（支持 .pdf/.pptx/.md/.docx/.txt/.ipynb/.html/.tex/.rst/.csv 及图片）",
+    ),
     chapter: str = typer.Option("ch01", "--chapter", "-c", help="目标融合章节 ID（默认 ch01）"),
     title: Optional[str] = typer.Option(None, "--title", "-t", help="自定义补充资料标题"),
     ocr: Literal["auto", "always", "off"] = typer.Option(

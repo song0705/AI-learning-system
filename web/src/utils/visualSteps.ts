@@ -14,5 +14,35 @@ export function visualSteps(body: string): string[] {
     }
     parts[parts.length - 1].push(line);
   }
-  return parts.map(lines => lines.join('\n').trim()).filter(Boolean);
+  return parts.map((lines) => lines.join('\n').trim()).filter(Boolean);
+}
+
+/**
+ * Extract a concise pill label for a Markdown visual step (e.g. from leading heading or bold lead).
+ */
+export function extractStepLabel(stepMarkdown: string, index: number): string {
+  const firstLine =
+    stepMarkdown
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? '';
+
+  const heading = firstLine.match(/^#{1,6}\s+(.+)$/)?.[1];
+  if (heading) {
+    return cleanLabel(heading, index);
+  }
+  const boldLead = firstLine.match(/^\*\*([^*]{1,28})\*\*/)?.[1];
+  if (boldLead) {
+    return cleanLabel(boldLead, index);
+  }
+  return `第 ${index + 1} 步`;
+}
+
+function cleanLabel(raw: string, index: number): string {
+  const cleaned = raw
+    .replace(/[`*_~]/g, '')
+    .replace(/[：:]\s*$/, '')
+    .trim();
+  if (!cleaned) return `第 ${index + 1} 步`;
+  return cleaned.length > 16 ? `${cleaned.slice(0, 15)}…` : cleaned;
 }
