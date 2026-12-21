@@ -95,10 +95,10 @@ export const VisualHtmlBlock: React.FC<VisualHtmlBlockProps> = React.memo(
     return (
       <div
         data-testid="visual-html-card"
-        className="not-prose my-5 overflow-hidden rounded-md border border-line bg-panel"
+        className="not-prose my-5 overflow-hidden rounded-md border border-line bg-figure"
       >
         {/* Clean Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-3.5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-figure px-3.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 text-[11px] font-medium text-ink-3">
               可视化
@@ -108,12 +108,12 @@ export const VisualHtmlBlock: React.FC<VisualHtmlBlockProps> = React.memo(
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 print:hidden">
+          <div className="flex shrink-0 items-center gap-0.5 print:hidden">
             <button
               type="button"
               onClick={() => setShowSource((v) => !v)}
               data-testid="visual-html-source-toggle"
-              className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-1 text-[11px] font-medium text-ink-2 transition hover:bg-muted"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-ink-3 transition-colors hover:bg-panel hover:text-ink"
             >
               {showSource ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
               <span>{showSource ? '视图' : '源码'}</span>
@@ -123,7 +123,7 @@ export const VisualHtmlBlock: React.FC<VisualHtmlBlockProps> = React.memo(
               onClick={() => setRemountKey((k) => k + 1)}
               title="重置交互状态"
               data-testid="visual-html-reset"
-              className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-1 text-[11px] font-medium text-ink-2 transition hover:bg-muted"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-ink-3 transition-colors hover:bg-panel hover:text-ink"
             >
               <RotateCcw className="h-3 w-3" />
               <span>重置</span>
@@ -133,7 +133,7 @@ export const VisualHtmlBlock: React.FC<VisualHtmlBlockProps> = React.memo(
               onClick={() => setIsFullscreen(true)}
               title="全屏查看交互可视化图"
               data-testid="visual-html-open-fs"
-              className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-1 text-[11px] font-medium text-ink-2 transition hover:border-line-strong hover:bg-selected hover:text-accent"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-ink-3 transition-colors hover:bg-panel hover:text-ink"
             >
               <Maximize2 className="h-3 w-3" />
               <span>全屏</span>
@@ -164,7 +164,7 @@ export const VisualHtmlBlock: React.FC<VisualHtmlBlockProps> = React.memo(
               }
             }}
             style={{ height: `${frameHeight}px` }}
-            className="block w-full border-0 bg-paper transition-[height] duration-150"
+            className="block w-full border-0 bg-figure transition-[height] duration-150"
           />
         )}
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -48,6 +48,7 @@ export type CanvasViewMode = 'preview' | 'edit' | 'compare' | 'source';
 
 interface CanvasPaneProps {
   style?: React.CSSProperties;
+  isHidden?: boolean;
   sidebarCollapsed?: boolean;
   onExpandSidebar?: () => void;
   chatCollapsed?: boolean;
@@ -147,6 +148,57 @@ const COMPARE_LEFT_DEFAULT_RATIO = 0.5;
 const COMPARE_LEFT_MIN_RATIO = 0.25;
 const COMPARE_LEFT_MAX_RATIO = 0.75;
 
+const READING_POS_STORAGE_KEY = 'study.canvas.readingPos.v1';
+const READING_POS_MAX_DOCS = 50;
+
+interface StoredReadingPos {
+  scrollTop: number;
+  ratio: number;
+  blockIndex: number;
+  blockFrac: number;
+  slideIdx?: number;
+  updatedAt: number;
+}
+
+function readAllReadingPos(): Record<string, StoredReadingPos> {
+  try {
+    const raw = localStorage.getItem(READING_POS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, StoredReadingPos>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readStoredReadingPos(docKey: string): StoredReadingPos | null {
+  if (!docKey) return null;
+  const all = readAllReadingPos();
+  const entry = all[docKey];
+  if (!entry || typeof entry.scrollTop !== 'number') return null;
+  return entry;
+}
+
+function writeStoredReadingPos(docKey: string, pos: StoredReadingPos): void {
+  if (!docKey) return;
+  try {
+    const all = readAllReadingPos();
+    all[docKey] = pos;
+    const keys = Object.keys(all);
+    if (keys.length > READING_POS_MAX_DOCS) {
+      keys
+        .sort((a, b) => (all[a]?.updatedAt ?? 0) - (all[b]?.updatedAt ?? 0))
+        .slice(0, keys.length - READING_POS_MAX_DOCS)
+        .forEach((k) => {
+          delete all[k];
+        });
+    }
+    localStorage.setItem(READING_POS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function clampCompareLeftRatio(raw: number): number {
   const normalized = raw > 1 && raw <= 100 ? raw / 100 : raw;
   const clamped = Math.min(
@@ -171,6 +223,7 @@ function readStoredCompareLeftRatio(): number {
 
 export const CanvasPane: React.FC<CanvasPaneProps> = ({
   style,
+  isHidden = false,
   sidebarCollapsed = false,
   onExpandSidebar,
   chatCollapsed = false,
@@ -226,8 +279,20 @@ export const CanvasPane: React.FC<CanvasPaneProps> = ({
   const [zoom, setZoom] = useState(100);
   const [expandedRawTextCards, setExpandedRawTextCards] = useState<Record<string, boolean>>({});
   const [floatingSel, setFloatingSel] = useState<FloatingSelection | null>(null);
+  const selectingInPreviewRef = useRef(false);
+  const lastPreviewSelectionRef = useRef<{ text: string; range: Range; ts: number } | null>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
+  const noteScrollAnchorRef = useRef<{
+    scrollTop: number;
+    ratio: number;
+    blockIndex: number;
+    blockFrac: number;
+  } | null>(null);
+  const restoringNoteScrollRef = useRef(false);
+  const prevPreviewLayoutKeyRef = useRef<string>('');
+  const restoredDocKeyRef = useRef<string>('');
+  const savePosTimerRef = useRef<number | null>(null);
   const floatingSelBtnRef = useRef<HTMLButtonElement | null>(null);
   const compareBodyRef = useRef<HTMLDivElement | null>(null);
   const activeCompareResizeCleanupRef = useRef<(() => void) | null>(null);
@@ -314,27 +379,229 @@ export const CanvasPane: React.FC<CanvasPaneProps> = ({
     return [];
   }, [book, activeSupplement, chapterDetail, chapter]);
 
+  const docStorageKey = useMemo(() => {
+    const fname = note?.filename || activeStandaloneNote?.filename || '';
+    if (book && chapter) {
+      return `book:${book.slug}:${chapter.chapter_id}:${fname}`;
+    }
+    if (selectedSubject && fname) {
+      return `subj:${selectedSubject}:${fname}`;
+    }
+    return '';
+  }, [book, chapter, note?.filename, activeStandaloneNote?.filename, selectedSubject]);
+
+  const docStorageKeyRef = useRef(docStorageKey);
+  docStorageKeyRef.current = docStorageKey;
+
+  const persistCurrentReadingPos = useCallback((immediate = false) => {
+    const key = docStorageKeyRef.current;
+    if (!key || restoringNoteScrollRef.current) return;
+    const anchor = noteScrollAnchorRef.current;
+    const slideIdx = visiblePageIdxRef.current;
+    const payload: StoredReadingPos = {
+      scrollTop: anchor?.scrollTop ?? 0,
+      ratio: anchor?.ratio ?? 0,
+      blockIndex: anchor?.blockIndex ?? 0,
+      blockFrac: anchor?.blockFrac ?? 0,
+      slideIdx,
+      updatedAt: Date.now(),
+    };
+    if (savePosTimerRef.current !== null) {
+      window.clearTimeout(savePosTimerRef.current);
+      savePosTimerRef.current = null;
+    }
+    if (immediate) {
+      writeStoredReadingPos(key, payload);
+    } else {
+      savePosTimerRef.current = window.setTimeout(() => {
+        savePosTimerRef.current = null;
+        writeStoredReadingPos(key, payload);
+      }, 160);
+    }
+  }, []);
+
   useEffect(() => {
     setActiveSourceId('main');
-    visiblePageIdxRef.current = 0;
     activeJumpTargetRef.current = null;
     programmaticScrollUntilRef.current = 0;
-    setVisiblePageIdx(0);
     setIsEditingPageInput(false);
     setZoom(100);
     setExpandedRawTextCards({});
     setFloatingSel(null);
+    setPreservedHighlight(null);
     setHistoryOpen(false);
     setMoreMenuOpen(false);
-    slideStreamRef.current?.scrollTo({ top: 0 });
-    previewWrapRef.current?.scrollTo({ top: 0 });
+
+    const saved = readStoredReadingPos(docStorageKey);
+    const initialSlideIdx = saved?.slideIdx && saved.slideIdx > 0 ? saved.slideIdx : 0;
+    visiblePageIdxRef.current = initialSlideIdx;
+    setVisiblePageIdx(initialSlideIdx);
+
+    if (saved && saved.scrollTop > 2) {
+      noteScrollAnchorRef.current = {
+        scrollTop: saved.scrollTop,
+        ratio: saved.ratio,
+        blockIndex: saved.blockIndex,
+        blockFrac: saved.blockFrac,
+      };
+    } else {
+      noteScrollAnchorRef.current = null;
+      previewWrapRef.current?.scrollTo({ top: 0 });
+    }
+    if (initialSlideIdx === 0) {
+      slideStreamRef.current?.scrollTo({ top: 0 });
+    }
     editorRef.current?.scrollTo({ top: 0 });
-  }, [book?.slug, chapter?.chapter_id, selectedSubject, note?.filename]);
+  }, [book?.slug, chapter?.chapter_id, selectedSubject, note?.filename, docStorageKey]);
+
+  const captureNoteScrollAnchor = useCallback(() => {
+    if (restoringNoteScrollRef.current) return;
+    const pane = previewWrapRef.current;
+    if (!pane || pane.clientHeight === 0) return;
+    const scrollTop = pane.scrollTop;
+    if (scrollTop <= 2) {
+      noteScrollAnchorRef.current = { scrollTop: 0, ratio: 0, blockIndex: 0, blockFrac: 0 };
+      persistCurrentReadingPos(false);
+      return;
+    }
+    const maxScroll = Math.max(1, pane.scrollHeight - pane.clientHeight);
+    const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
+    const paneRect = pane.getBoundingClientRect();
+    const prose = pane.querySelector('.obsidian-prose');
+    let blockIndex = -1;
+    let blockFrac = 0;
+    if (prose) {
+      const children = prose.children;
+      for (let i = 0; i < children.length; i += 1) {
+        const rect = children[i].getBoundingClientRect();
+        if (rect.bottom > paneRect.top + 4) {
+          blockIndex = i;
+          blockFrac =
+            rect.height > 0
+              ? Math.min(1, Math.max(0, (paneRect.top - rect.top) / rect.height))
+              : 0;
+          break;
+        }
+      }
+    }
+    noteScrollAnchorRef.current = { scrollTop, ratio, blockIndex, blockFrac };
+    persistCurrentReadingPos(false);
+  }, [persistCurrentReadingPos]);
+
+  // Flush reading position immediately on browser refresh / tab close
+  useEffect(() => {
+    const flush = () => {
+      captureNoteScrollAnchor();
+      persistCurrentReadingPos(true);
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      if (savePosTimerRef.current !== null) {
+        window.clearTimeout(savePosTimerRef.current);
+        savePosTimerRef.current = null;
+      }
+    };
+  }, [captureNoteScrollAnchor, persistCurrentReadingPos]);
+
+  // Restore saved reading position on page refresh or reopening a document (tracks async Mermaid/image/KaTeX layout)
+  useEffect(() => {
+    if (!docStorageKey || !draftContent.trim()) return;
+    if (noteJump) {
+      restoredDocKeyRef.current = docStorageKey;
+      return;
+    }
+    if (restoredDocKeyRef.current === docStorageKey) return;
+    const saved = readStoredReadingPos(docStorageKey);
+    restoredDocKeyRef.current = docStorageKey;
+    if (!saved || saved.scrollTop <= 2) return;
+
+    const pane = previewWrapRef.current;
+    if (!pane) return;
+
+    let cancelled = false;
+    restoringNoteScrollRef.current = true;
+    noteScrollAnchorRef.current = {
+      scrollTop: saved.scrollTop,
+      ratio: saved.ratio,
+      blockIndex: saved.blockIndex,
+      blockFrac: saved.blockFrac,
+    };
+
+    const applySaved = () => {
+      if (cancelled) return;
+      const el = previewWrapRef.current;
+      if (!el || el.clientHeight === 0) return;
+      const prose = el.querySelector('.obsidian-prose');
+      const block =
+        prose && saved.blockIndex >= 0
+          ? (prose.children[saved.blockIndex] as HTMLElement | undefined)
+          : undefined;
+      if (block) {
+        const paneRect = el.getBoundingClientRect();
+        const blockRect = block.getBoundingClientRect();
+        const targetTop =
+          el.scrollTop + (blockRect.top - paneRect.top) + blockRect.height * saved.blockFrac;
+        el.scrollTop = Math.max(0, Math.round(targetTop));
+      } else {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollTop = Math.min(maxScroll, Math.round(saved.scrollTop));
+      }
+    };
+
+    const stopRestoring = () => {
+      if (cancelled) return;
+      cancelled = true;
+      restoringNoteScrollRef.current = false;
+      mutationObserver?.disconnect();
+      resizeObserver?.disconnect();
+      window.clearTimeout(deadlineTimer);
+      pane.removeEventListener('wheel', stopRestoring);
+      pane.removeEventListener('touchstart', stopRestoring);
+      pane.removeEventListener('pointerdown', stopRestoring);
+    };
+
+    pane.addEventListener('wheel', stopRestoring, { passive: true });
+    pane.addEventListener('touchstart', stopRestoring, { passive: true });
+    pane.addEventListener('pointerdown', stopRestoring, { passive: true });
+
+    let mutationObserver: MutationObserver | undefined;
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(() => applySaved());
+      mutationObserver.observe(pane, { childList: true, subtree: true });
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => applySaved());
+      resizeObserver.observe(pane);
+      const prose = pane.querySelector('.obsidian-prose');
+      if (prose) resizeObserver.observe(prose);
+    }
+
+    applySaved();
+    const rafId = requestAnimationFrame(applySaved);
+    const deadlineTimer = window.setTimeout(stopRestoring, 1500);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      stopRestoring();
+    };
+  }, [docStorageKey, draftContent, noteJump]);
+
+  // Also persist slide page changes in 对照 / 原件 mode
+  useEffect(() => {
+    if (!docStorageKey) return;
+    if (visiblePageIdx === 0 && !noteScrollAnchorRef.current) return;
+    persistCurrentReadingPos(false);
+  }, [visiblePageIdx, docStorageKey, persistCurrentReadingPos]);
 
   // Only follow explicit clicks, never re-scroll on edits or background refreshes.
   useEffect(() => {
     const pane = previewWrapRef.current;
     if (!pane || !noteJump) return;
+    noteScrollAnchorRef.current = null;
     pane.scrollTop = 0;
     if (!noteJump.fragment) return;
     let cancelled = false;
@@ -470,37 +737,128 @@ export const CanvasPane: React.FC<CanvasPaneProps> = ({
     setTimeout(() => setCopiedMd(false), 1800);
   };
 
-  const handlePreviewMouseUp = () => {
+  const setPreservedHighlight = useCallback((range: Range | null) => {
+    try {
+      const highlights = (typeof CSS !== 'undefined'
+        ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights
+        : undefined);
+      const HighlightCtor = (typeof window !== 'undefined'
+        ? (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+        : undefined);
+      if (!highlights) return;
+      if (!range || !HighlightCtor) {
+        highlights.delete('study-selection');
+        return;
+      }
+      highlights.set('study-selection', new HighlightCtor(range));
+    } catch {
+      // Ignore unsupported Custom Highlight API or detached ranges
+    }
+  }, []);
+
+  const clearFloatingSelection = useCallback(() => {
+    setFloatingSel((prev) => (prev ? null : prev));
+    setPreservedHighlight(null);
+  }, [setPreservedHighlight]);
+
+  const commitFloatingSelection = useCallback(
+    (text: string, range: Range, container: HTMLElement) => {
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        clearFloatingSelection();
+        return;
+      }
+      const cloned = range.cloneRange();
+      setPreservedHighlight(cloned);
+
+      // Position below the selection by default so browser extensions (which pop up above) don't collide
+      const paneRect = container.getBoundingClientRect();
+      const belowTop = rect.bottom + 8;
+      const fitsBelow = belowTop + 36 <= Math.min(window.innerHeight - 10, paneRect.bottom - 6);
+      const top = fitsBelow ? belowTop : Math.max(12, rect.top - 40);
+      const maxLeft = Math.max(12, window.innerWidth - 156);
+      const left = Math.min(Math.max(12, rect.right - 110), maxLeft);
+      setFloatingSel({ text, top, left });
+    },
+    [clearFloatingSelection, setPreservedHighlight]
+  );
+
+  const handlePreviewMouseUp = useCallback(() => {
+    const startedHere = selectingInPreviewRef.current;
+    selectingInPreviewRef.current = false;
     const container = previewWrapRef.current;
     if (!container) return;
+
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-      setFloatingSel((prev) => (prev ? null : prev));
-      return;
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+      const text = selection.toString().trim();
+      const range = selection.getRangeAt(0);
+      if (text.length >= 2 && container.contains(range.commonAncestorContainer)) {
+        lastPreviewSelectionRef.current = null;
+        commitFloatingSelection(text, range, container);
+        return;
+      }
     }
-    const text = selection.toString().trim();
-    if (text.length < 2) {
-      setFloatingSel((prev) => (prev ? null : prev));
+
+    // Fallback: if a browser extension cleared window.getSelection() synchronously on mouseup,
+    // recover the range cached by selectionchange right before mouseup and keep it highlighted.
+    const cached = lastPreviewSelectionRef.current;
+    lastPreviewSelectionRef.current = null;
+    if (
+      startedHere &&
+      cached &&
+      Date.now() - cached.ts < 800 &&
+      cached.text.length >= 2 &&
+      container.contains(cached.range.commonAncestorContainer)
+    ) {
+      commitFloatingSelection(cached.text, cached.range, container);
       return;
     }
 
-    const range = selection.getRangeAt(0);
-    if (!container.contains(range.commonAncestorContainer)) {
-      setFloatingSel((prev) => (prev ? null : prev));
-      return;
-    }
+    clearFloatingSelection();
+  }, [clearFloatingSelection, commitFloatingSelection]);
 
-    const rect = range.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) {
-      setFloatingSel((prev) => (prev ? null : prev));
-      return;
-    }
+  // Cache live preview selection during drag & handle mouseup even if pointer leaves previewWrapRef
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      if (!selectingInPreviewRef.current) return;
+      const container = previewWrapRef.current;
+      if (!container) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        return;
+      }
+      const text = selection.toString().trim();
+      if (text.length < 2) return;
+      const range = selection.getRangeAt(0);
+      if (!container.contains(range.commonAncestorContainer)) return;
+      try {
+        lastPreviewSelectionRef.current = {
+          text,
+          range: range.cloneRange(),
+          ts: Date.now(),
+        };
+      } catch {
+        // ignore
+      }
+    };
 
-    const top = Math.max(12, rect.top - 44);
-    const maxLeft = Math.max(12, window.innerWidth - 188);
-    const left = Math.min(Math.max(12, rect.left + rect.width / 2 - 84), maxLeft);
-    setFloatingSel({ text, top, left });
-  };
+    const handleWindowMouseUp = () => {
+      if (selectingInPreviewRef.current) {
+        handlePreviewMouseUp();
+      }
+    };
+
+    document.addEventListener('selectionchange', handleSelectionChange);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, [handlePreviewMouseUp]);
+
+  // Clean up custom highlight on unmount
+  useEffect(() => () => setPreservedHighlight(null), [setPreservedHighlight]);
 
   const sourceKind = normalizeSourceKind(book?.source_kind);
   const singleNote = isSingleNoteKind(sourceKind);
@@ -611,22 +969,83 @@ updated: ${today}
   }, [book, activeFilename, resolvedSubdir, selectedSubject, activeSubjectDir?.rel_dir]);
 
   useEffect(() => {
-    if (effectiveViewMode !== 'preview') {
-      setFloatingSel((prev) => (prev ? null : prev));
+    if (effectiveViewMode !== 'preview' && !(effectiveViewMode === 'compare' && compareLayout === 'split')) {
+      clearFloatingSelection();
     }
     if (effectiveViewMode === 'source') {
       setHistoryOpen(false);
       setMoreMenuOpen(false);
     }
-    visiblePageIdxRef.current = 0;
-    activeJumpTargetRef.current = null;
-    programmaticScrollUntilRef.current = 0;
-    setVisiblePageIdx(0);
     setIsEditingPageInput(false);
     if (effectiveViewMode === 'source' || effectiveViewMode === 'compare') {
-      slideStreamRef.current?.scrollTo({ top: 0 });
+      const savedPageIdx = visiblePageIdxRef.current;
+      if (savedPageIdx > 0 && savedPageIdx < pageList.length) {
+        requestAnimationFrame(() => {
+          const streamEl = slideStreamRef.current;
+          const cardEl = slideCardRefs.current[savedPageIdx];
+          if (!streamEl || !cardEl) return;
+          const now = Date.now();
+          programmaticScrollUntilRef.current = now + 500;
+          activeJumpTargetRef.current = { idx: savedPageIdx, expiresAt: now + 1200 };
+          const streamRect = streamEl.getBoundingClientRect();
+          const cardRect = cardEl.getBoundingClientRect();
+          const targetTop = streamEl.scrollTop + (cardRect.top - streamRect.top) - 12;
+          streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' });
+        });
+      }
     }
-  }, [effectiveViewMode]);
+  }, [effectiveViewMode, compareLayout, pageList.length]);
+
+  // Preserve reading position (exact block/paragraph anchor) when toggling 预览 ↔ 对照 ↔ 仅看原件 ↔ 源码 or restoring from maximized AI chat
+  useLayoutEffect(() => {
+    const previewVisible =
+      !isHidden &&
+      hasActiveDocument &&
+      (effectiveViewMode === 'preview' ||
+        (effectiveViewMode === 'compare' && compareLayout === 'split'));
+    const layoutKey = `${effectiveViewMode}:${compareLayout}:${previewVisible ? '1' : '0'}`;
+    const prevKey = prevPreviewLayoutKeyRef.current;
+    prevPreviewLayoutKeyRef.current = layoutKey;
+
+    if (!previewVisible || !prevKey || prevKey === layoutKey) return;
+    const anchor = noteScrollAnchorRef.current;
+    if (!anchor || anchor.scrollTop <= 2) return;
+
+    const applyAnchor = () => {
+      const pane = previewWrapRef.current;
+      if (!pane || pane.clientHeight === 0) return;
+      const prose = pane.querySelector('.obsidian-prose');
+      const block =
+        prose && anchor.blockIndex >= 0
+          ? (prose.children[anchor.blockIndex] as HTMLElement | undefined)
+          : undefined;
+      if (block) {
+        const paneRect = pane.getBoundingClientRect();
+        const blockRect = block.getBoundingClientRect();
+        const targetTop =
+          pane.scrollTop + (blockRect.top - paneRect.top) + blockRect.height * anchor.blockFrac;
+        pane.scrollTop = Math.max(0, Math.round(targetTop));
+      } else {
+        const maxScroll = Math.max(0, pane.scrollHeight - pane.clientHeight);
+        pane.scrollTop = Math.round(maxScroll * anchor.ratio);
+      }
+    };
+
+    restoringNoteScrollRef.current = true;
+    applyAnchor();
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      applyAnchor();
+      raf2 = requestAnimationFrame(() => {
+        restoringNoteScrollRef.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      restoringNoteScrollRef.current = false;
+    };
+  }, [effectiveViewMode, compareLayout, hasActiveDocument, isHidden]);
 
   const syncVisiblePageFromLayout = useCallback(() => {
     const rootEl = slideStreamRef.current;
@@ -790,29 +1209,47 @@ updated: ${today}
     }));
   };
 
-  // Dismiss fixed floating selection pill on preview scroll, window resize, outside click, or Escape
+  // Dismiss fixed floating selection pill on preview scroll, window resize, in-app outside click, or Escape.
+  // Ignores clicks on browser extension popups mounted outside #root so extensions never kill our selection/button.
   useEffect(() => {
     if (!floatingSel) return;
-    const dismiss = () => setFloatingSel(null);
+    const dismiss = () => clearFloatingSelection();
     const handleOutsideMouseDown = (e: MouseEvent) => {
-      if (floatingSelBtnRef.current?.contains(e.target as Node)) return;
-      setFloatingSel(null);
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (floatingSelBtnRef.current?.contains(target)) return;
+      const appRoot = document.getElementById('root');
+      if (appRoot && !appRoot.contains(target)) {
+        // Click landed on a browser extension overlay (e.g., Immersive Translate / dictionary) — keep selection!
+        return;
+      }
+      clearFloatingSelection();
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFloatingSel(null);
+      if (e.key === 'Escape') clearFloatingSelection();
+    };
+    const handleCopy = (e: ClipboardEvent) => {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+      if (e.clipboardData && floatingSel.text) {
+        e.clipboardData.setData('text/plain', floatingSel.text);
+        e.preventDefault();
+      }
     };
     const container = previewWrapRef.current;
     container?.addEventListener('scroll', dismiss, { passive: true });
     window.addEventListener('resize', dismiss);
     document.addEventListener('mousedown', handleOutsideMouseDown);
     window.addEventListener('keydown', handleEsc);
+    document.addEventListener('copy', handleCopy);
     return () => {
       container?.removeEventListener('scroll', dismiss);
       window.removeEventListener('resize', dismiss);
       document.removeEventListener('mousedown', handleOutsideMouseDown);
       window.removeEventListener('keydown', handleEsc);
+      document.removeEventListener('copy', handleCopy);
     };
-  }, [floatingSel]);
+  }, [floatingSel, clearFloatingSelection]);
 
   useEffect(() => {
     return () => {
@@ -837,11 +1274,20 @@ updated: ${today}
     e.preventDefault();
     activeCompareResizeCleanupRef.current?.();
 
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
     let latestRatio = compareLeftRatio;
     const prevUserSelect = document.body.style.userSelect;
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
+    document.body.dataset.resizing = 'true';
     setIsDraggingCompareSplit(true);
 
     const onMove = (ev: PointerEvent) => {
@@ -857,8 +1303,14 @@ updated: ${today}
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) handleEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
+      delete document.body.dataset.resizing;
       setIsDraggingCompareSplit(false);
       activeCompareResizeCleanupRef.current = null;
       try {
@@ -1193,7 +1645,7 @@ updated: ${today}
   return (
     <section
       style={style}
-      className={`flex h-full min-w-[360px] flex-1 flex-col overflow-hidden bg-panel${
+      className={`flex h-full min-w-[360px] flex-1 flex-col overflow-clip bg-panel${
         chatCollapsed ? '' : 'border-r border-line'
       }`}
     >
@@ -1231,7 +1683,10 @@ updated: ${today}
               <button
                 type="button"
                 data-testid="source-open-note-btn"
-                onClick={() => onChangeViewMode('preview')}
+                onClick={() => {
+              captureNoteScrollAnchor();
+              onChangeViewMode('preview');
+            }}
                 title="查看已生成的对应复习笔记"
                 className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-line-strong bg-selected px-2 py-1 text-xs font-medium text-accent transition hover:bg-selected"
               >
@@ -1271,7 +1726,10 @@ updated: ${today}
           <div className="inline-flex h-12 shrink-0 items-stretch gap-4 whitespace-nowrap text-xs">
           <button
             type="button"
-            onClick={() => onChangeViewMode('preview')}
+            onClick={() => {
+              captureNoteScrollAnchor();
+              onChangeViewMode('preview');
+            }}
             className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
               effectiveViewMode === 'preview'
                 ? 'border-accent font-semibold text-ink'
@@ -1283,7 +1741,10 @@ updated: ${today}
           </button>
           <button
             type="button"
-            onClick={() => onChangeViewMode('edit')}
+            onClick={() => {
+              captureNoteScrollAnchor();
+              onChangeViewMode('edit');
+            }}
             className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
               effectiveViewMode === 'edit'
                 ? 'border-accent font-semibold text-ink'
@@ -1296,7 +1757,10 @@ updated: ${today}
           {book && (
             <button
               type="button"
-              onClick={() => onChangeViewMode('compare')}
+              onClick={() => {
+                captureNoteScrollAnchor();
+                onChangeViewMode('compare');
+              }}
               className={`-mb-px inline-flex items-center gap-1 whitespace-nowrap border-b-[1.5px] px-0.5 font-medium transition ${
                 effectiveViewMode === 'compare'
                   ? 'border-accent font-semibold text-ink'
@@ -1676,187 +2140,187 @@ updated: ${today}
             className="flex-1 resize-none bg-transparent px-6 py-3 font-mono text-[13.5px] leading-7 text-ink focus:outline-none"
           />
         </div>
-      ) : effectiveViewMode === 'compare' && book ? (
-        /* Vertical Continuous Original PDF/Slide Comparator Mode */
-        <div key="compare" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Compact 36px Control Bar (Single Clean Row, Zero Overflow) */}
-          <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 text-xs">
-            {/* Left: Optional Supplement Source Switcher + Compact Page Jumper */}
-            <div className="flex min-w-0 items-center gap-2">
-              {renderSupplementSwitcher()}
-              {renderPageJumper()}
-            </div>
+      ) : (
+        /* Unified Preview + Compare Stage (keeps previewWrapRef & ObsidianMarkdown mounted across toggles) */
+        <div key="note-preview-stage" className="flex min-h-0 flex-1 flex-col overflow-clip">
+          {/* Compact 36px Control Bar (Only in Compare Mode) */}
+          {effectiveViewMode === 'compare' && book && (
+            <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 text-xs">
+              {/* Left: Optional Supplement Source Switcher + Compact Page Jumper */}
+              <div className="flex min-w-0 items-center gap-2">
+                {renderSupplementSwitcher()}
+                {renderPageJumper()}
+              </div>
 
-            {/* Right: Compact Zoom (- 100% +) + Layout Switch (左右对照 | 仅看原件) */}
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              {renderZoomControls()}
+              {/* Right: Compact Zoom (- 100% +) + Layout Switch (左右对照 | 仅看原件) */}
+              <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                {renderZoomControls()}
 
-              <div
-                role="tablist"
-                aria-label="对照布局切换"
-                className="inline-flex items-center rounded-md bg-muted p-0.5 text-[11px]"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={compareLayout === 'split'}
-                  onClick={() => setCompareLayout('split')}
-                  className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
-                    compareLayout === 'split'
-                      ? 'bg-panel text-accent'
-                      : 'text-ink-2 hover:text-ink'
-                  }`}
+                <div
+                  role="tablist"
+                  aria-label="对照布局切换"
+                  className="inline-flex items-center rounded-md bg-muted p-0.5 text-[11px]"
                 >
-                  左右对照
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={compareLayout === 'source_only'}
-                  onClick={() => setCompareLayout('source_only')}
-                  className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
-                    compareLayout === 'source_only'
-                      ? 'bg-panel text-accent'
-                      : 'text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  仅看原件
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compareLayout === 'split'}
+                    onClick={() => {
+                      captureNoteScrollAnchor();
+                      setCompareLayout('split');
+                    }}
+                    className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
+                      compareLayout === 'split'
+                        ? 'bg-panel text-accent'
+                        : 'text-ink-2 hover:text-ink'
+                    }`}
+                  >
+                    左右对照
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compareLayout === 'source_only'}
+                    onClick={() => {
+                      captureNoteScrollAnchor();
+                      setCompareLayout('source_only');
+                    }}
+                    className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
+                      compareLayout === 'source_only'
+                        ? 'bg-panel text-accent'
+                        : 'text-ink-2 hover:text-ink'
+                    }`}
+                  >
+                    仅看原件
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Resizable Left-Right Split Body (Left Slide Stream + Right Note Pane) */}
+          {/* Body: Optional Left Slide Stream + Persistent Right Note Preview Pane */}
           <div
             ref={compareBodyRef}
-            className="flex min-h-0 flex-1 flex-row overflow-hidden"
+            className="flex min-h-0 flex-1 flex-row overflow-clip"
           >
-            {/* Left Pane: Vertical Continuous Slide/Page Stream */}
+            {effectiveViewMode === 'compare' && book && (
+              <>
+                {/* Left Pane: Vertical Continuous Slide/Page Stream */}
+                <div
+                  ref={slideStreamRef}
+                  aria-label="原件竖向连续浏览区"
+                  style={
+                    compareLayout === 'split'
+                      ? { flex: `${compareLeftRatio} 1 0%` }
+                      : undefined
+                  }
+                  className={
+                    compareLayout === 'source_only'
+                      ? 'min-h-0 min-w-0 flex-1 overflow-auto bg-paper'
+                      : 'min-h-0 min-w-0 overflow-auto bg-paper'
+                  }
+                >
+                  {renderSlideStream(compareLayout === 'split')}
+                </div>
+
+                {/* Tactile 6px Left-Right Split Resize Handle */}
+                {compareLayout === 'split' && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整原件与笔记左右宽度比例"
+                    aria-valuenow={Math.round(compareLeftRatio * 100)}
+                    aria-valuemin={Math.round(COMPARE_LEFT_MIN_RATIO * 100)}
+                    aria-valuemax={Math.round(COMPARE_LEFT_MAX_RATIO * 100)}
+                    tabIndex={0}
+                    data-testid="resize-compare-horizontal"
+                    title="拖动调整左右分栏宽度（双击恢复默认）"
+                    onPointerDown={handleCompareResizePointerDown}
+                    onDoubleClick={() => persistCompareLeftRatio(COMPARE_LEFT_DEFAULT_RATIO)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        persistCompareLeftRatio(compareLeftRatio - 0.04);
+                      } else if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        persistCompareLeftRatio(compareLeftRatio + 0.04);
+                      }
+                    }}
+                    className="group relative z-20 -mx-[3px] flex h-full w-[6px] shrink-0 cursor-col-resize select-none touch-none items-center justify-center focus:outline-none"
+                  >
+                    <span
+                      className={`h-full transition-colors ${
+                        isDraggingCompareSplit
+                          ? 'w-[2px] bg-accent'
+                          : 'w-px bg-line group-hover:w-[2px] group-hover:bg-accent group-focus-visible:w-[2px] group-focus-visible:bg-accent'
+                      }`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute h-8 w-[3px] rounded-full transition-colors ${
+                        isDraggingCompareSplit
+                          ? 'bg-accent'
+                          : 'bg-line-strong group-hover:bg-accent group-focus-visible:bg-accent'
+                      }`}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Persistent Note Preview Pane (never unmounted when opening/closing 对照) */}
             <div
-              ref={slideStreamRef}
-              aria-label="原件竖向连续浏览区"
+              ref={previewWrapRef}
+              aria-label={effectiveViewMode === 'compare' ? '对照笔记预览区' : undefined}
+              onScroll={captureNoteScrollAnchor}
+              onMouseUp={handlePreviewMouseUp}
+              onMouseDown={() => {
+                selectingInPreviewRef.current = true;
+                lastPreviewSelectionRef.current = null;
+                clearFloatingSelection();
+              }}
               style={
-                compareLayout === 'split'
-                  ? { flex: `${compareLeftRatio} 1 0%` }
+                effectiveViewMode === 'compare' && book && compareLayout === 'split'
+                  ? { flex: `${1 - compareLeftRatio} 1 0%` }
                   : undefined
               }
               className={
-                compareLayout === 'source_only'
-                  ? 'min-h-0 min-w-0 flex-1 overflow-auto bg-paper'
-                  : 'min-h-0 min-w-0 overflow-auto bg-paper'
+                effectiveViewMode === 'compare' && book && compareLayout === 'source_only'
+                  ? 'hidden'
+                  : effectiveViewMode === 'compare' && book
+                  ? 'note-pane-container relative min-h-0 min-w-0 overflow-x-hidden overflow-y-auto bg-panel px-4 py-4 [scrollbar-gutter:stable] lg:px-5'
+                  : 'note-pane-container relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-7 py-5 [scrollbar-gutter:stable] lg:px-10'
               }
             >
-              {renderSlideStream(compareLayout === 'split')}
-            </div>
-
-            {/* Tactile 6px Left-Right Split Resize Handle + Right Note Preview Pane */}
-            {compareLayout === 'split' && (
-              <>
+              {draftContent.trim() ? (
                 <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label="调整原件与笔记左右宽度比例"
-                  aria-valuenow={Math.round(compareLeftRatio * 100)}
-                  aria-valuemin={Math.round(COMPARE_LEFT_MIN_RATIO * 100)}
-                  aria-valuemax={Math.round(COMPARE_LEFT_MAX_RATIO * 100)}
-                  tabIndex={0}
-                  data-testid="resize-compare-horizontal"
-                  title="拖动调整左右分栏宽度（双击恢复默认）"
-                  onPointerDown={handleCompareResizePointerDown}
-                  onDoubleClick={() => persistCompareLeftRatio(COMPARE_LEFT_DEFAULT_RATIO)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowLeft') {
-                      e.preventDefault();
-                      persistCompareLeftRatio(compareLeftRatio - 0.04);
-                    } else if (e.key === 'ArrowRight') {
-                      e.preventDefault();
-                      persistCompareLeftRatio(compareLeftRatio + 0.04);
-                    }
-                  }}
-                  className="group relative z-20 -mx-[3px] flex h-full w-[6px] shrink-0 cursor-col-resize select-none touch-none items-center justify-center focus:outline-none"
+                  className={`note-reading-col mx-auto ${
+                    effectiveViewMode === 'compare' && book ? 'pb-12' : 'pb-16'
+                  }`}
                 >
-                  <span
-                    className={`h-full transition-colors ${
-                      isDraggingCompareSplit
-                        ? 'w-[2px] bg-accent'
-                        : 'w-px bg-line group-hover:w-[2px] group-hover:bg-accent group-focus-visible:w-[2px] group-focus-visible:bg-accent'
-                    }`}
-                  />
-                  <span
-                    className={`pointer-events-none absolute h-8 w-[3px] rounded-full transition-colors ${
-                      isDraggingCompareSplit
-                        ? 'bg-accent'
-                        : 'bg-line-strong group-hover:bg-accent group-focus-visible:bg-accent'
-                    }`}
-                  />
-                </div>
-
-                <div
-                  ref={previewWrapRef}
-                  aria-label="对照笔记预览区"
-                  style={{ flex: `${1 - compareLeftRatio} 1 0%` }}
-                  className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto bg-panel [scrollbar-gutter:stable]"
-                >
-                  <div className="h-full px-4 py-4 lg:px-5">
-                    {draftContent.trim() ? (
-                      <div className="note-reading-col mx-auto pb-12">
-                        {exactObsidianPath && (
-                          <div
-                            title={exactObsidianPath}
-                            className="mb-3 truncate font-mono text-[11px] text-ink-3"
-                          >
-                            {exactObsidianPath}
-                          </div>
-                        )}
-                        <ObsidianMarkdown
-                          markdown={draftContent}
-                          bookSlug={book.slug}
-                          isDark={isDark}
-                          onWikilinkClick={onWikilinkClick}
-                        />
-                      </div>
-                    ) : (
-                      renderEmptyNotePlaceholder()
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      ) : (
-        /* Reading Preview Mode */
-        <div
-          key="preview"
-          ref={previewWrapRef}
-          onMouseUp={handlePreviewMouseUp}
-          onMouseDown={() => setFloatingSel((prev) => (prev ? null : prev))}
-          className="relative min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-7 py-5 [scrollbar-gutter:stable] lg:px-10"
-        >
-          {draftContent.trim() ? (
-            <div className="note-reading-col mx-auto pb-16">
-              {exactObsidianPath && (
-                <div className="mb-3 flex items-center gap-2 text-[11px] font-mono text-ink-3">
-                  <span title={exactObsidianPath} className="truncate">
-                    {exactObsidianPath}
-                  </span>
-                  {justReloaded && (
-                    <span className="shrink-0 font-sans text-accent">
-                      · 已热刷新
-                    </span>
+                  {exactObsidianPath && (
+                    <div className="mb-3 flex items-center gap-2 text-[11px] font-mono text-ink-3">
+                      <span title={exactObsidianPath} className="truncate">
+                        {exactObsidianPath}
+                      </span>
+                      {justReloaded && effectiveViewMode !== 'compare' && (
+                        <span className="shrink-0 font-sans text-accent">
+                          · 已热刷新
+                        </span>
+                      )}
+                    </div>
                   )}
+                  <ObsidianMarkdown
+                    markdown={draftContent}
+                    bookSlug={book?.slug}
+                    isDark={isDark}
+                    onWikilinkClick={onWikilinkClick}
+                  />
                 </div>
+              ) : (
+                renderEmptyNotePlaceholder()
               )}
-              <ObsidianMarkdown
-                markdown={draftContent}
-                bookSlug={book?.slug}
-                isDark={isDark}
-                onWikilinkClick={onWikilinkClick}
-              />
             </div>
-          ) : (
-            renderEmptyNotePlaceholder()
-          )}
+          </div>
         </div>
       )}
 
@@ -1876,7 +2340,7 @@ updated: ${today}
             onClick={(e) => {
               e.stopPropagation();
               onAskSelectedText(floatingSel.text);
-              setFloatingSel(null);
+              clearFloatingSelection();
               window.getSelection()?.removeAllRanges();
             }}
             className="fixed z-40 inline-flex items-center gap-1.5 whitespace-nowrap rounded bg-solid px-3 py-1.5 text-xs font-medium text-solid-fg shadow-pop transition-colors hover:bg-solid-hover"

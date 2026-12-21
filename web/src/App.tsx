@@ -359,6 +359,7 @@ export default function App() {
   const [isCreatingSubject, setIsCreatingSubject] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgressLabel, setUploadProgressLabel] = useState('');
+  const [uploadingNames, setUploadingNames] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isRebuildingMoc, setIsRebuildingMoc] = useState(false);
   const [isSyncingObsidian, setIsSyncingObsidian] = useState(false);
@@ -1051,6 +1052,7 @@ export default function App() {
   );
 
   const viewingSource = canvasViewMode === 'source';
+  const viewingCompare = canvasViewMode === 'compare';
   useEffect(() => {
     // During bootstrap and failed directory requests, retain the last valid location.
     if (!selectedSubject || !subjects.some(s => s.name === selectedSubject)) return;
@@ -1061,11 +1063,12 @@ export default function App() {
         chapterId: activeChapterId,
         filename: activeStandaloneNote?.filename,
         source: viewingSource,
+        compare: viewingCompare,
       }));
     } catch {
       // Storage may be disabled by the browser.
     }
-  }, [selectedSubject, activeBookSlug, activeChapterId, activeStandaloneNote?.filename, viewingSource, subjects]);
+  }, [selectedSubject, activeBookSlug, activeChapterId, activeStandaloneNote?.filename, viewingSource, viewingCompare, subjects]);
 
   // Initial load: config + obsidian status + local CLIs + subjects + books + taxonomy + jobs + independent threads
   useEffect(() => {
@@ -1159,8 +1162,15 @@ export default function App() {
           setSelectedSubject(name);
           if (location.kind === 'chapter') {
             openCanvasPromise = loadChapter(
-              location.book.slug, location.chapter.chapter_id, bookList, location.source ? 'source' : 'note'
-            );
+              location.book.slug,
+              location.chapter.chapter_id,
+              bookList,
+              location.source ? 'source' : 'note'
+            ).then(() => {
+              if (!cancelled && location.compare && !location.source) {
+                setCanvasViewMode('compare');
+              }
+            });
           } else if (location.kind === 'note') {
             openCanvasPromise = loadStandaloneNote(name, location.note);
           } else {
@@ -2213,6 +2223,9 @@ export default function App() {
     const firstBasename =
       cleanedPaths[0].replace(/[/\\]+$/, '').split(/[/\\]/).pop() || cleanedPaths[0];
     setIsUploading(true);
+    setUploadingNames(
+      cleanedPaths.map((p) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || p)
+    );
     setUploadProgressLabel(
       cleanedPaths.length === 1
         ? `正在检查 ${firstBasename}…`
@@ -2256,6 +2269,7 @@ export default function App() {
     } finally {
       setIsUploading(false);
       setUploadProgressLabel('');
+      setUploadingNames([]);
     }
   };
 
@@ -2663,6 +2677,29 @@ export default function App() {
     runs.current.delete(id);
     setRunningIds([...runs.current.keys()]);
     run.controller.abort();
+    // Keep whatever was already streamed instead of throwing it away
+    const partial = run.text.trim();
+    if (partial) {
+      const tr = run.trace;
+      run.messages = [
+        ...run.messages,
+        {
+          id: `stopped-${makeId()}`,
+          role: 'assistant',
+          content: run.text,
+          stopped: true,
+          cli_agent: tr?.cli || undefined,
+          cli_label: tr?.label || undefined,
+          cli_model: tr?.model || undefined,
+          cli_model_label: tr?.modelLabel || undefined,
+          tool_events: tr && tr.toolEvents.length > 0
+            ? tr.toolEvents.map(ev => ({ ...ev, status: 'done' as const }))
+            : undefined,
+          context_pack: tr?.contextPack ?? null,
+          created_at: new Date().toISOString(),
+        },
+      ];
+    }
     if (activeThreadIdRef.current === id) {
       showThread(id, run.messages.map(m => m.retryImages ? { ...m, retryImages: undefined } : m));
     }
@@ -3042,7 +3079,8 @@ export default function App() {
       const errorMessage: ChatMessage = {
         id: errId,
         role: 'assistant',
-        content: '',
+        // Keep the partial answer above the error card
+        content: run.text.trim() ? run.text : '',
         error: cleanDetail,
         cli_agent: sendCli !== 'manual' ? traceAcc.cli : undefined,
         cli_label: sendCli !== 'manual' ? traceAcc.label : undefined,
@@ -3527,10 +3565,11 @@ export default function App() {
       }
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
-        const messageDetail =
-          err instanceof Error && err.message.trim()
-            ? err.message.trim()
-            : '网络请求中断，请检查本地服务是否正常运行';
+        const rawMsg = err instanceof Error ? err.message.trim() : '';
+        const isGenericNetworkDrop = /^(network error|failed to fetch|load failed)$/i.test(rawMsg);
+        const messageDetail = isGenericNetworkDrop
+          ? '连接在回答过程中中断（network error）：可能是后端 `study serve --reload` 触发了热重载，或长会话空闲断流。可点击重试，或新建对话减少上下文压力。'
+          : rawMsg || '网络请求中断，请检查本地服务是否正常运行';
         pushToast('error', '发送失败', messageDetail);
         appendInlineError(messageDetail);
       }
@@ -3986,6 +4025,14 @@ export default function App() {
     e.preventDefault();
     activeResizeCleanupRef.current?.();
 
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
     const startX = e.clientX;
     const startWidth = effectiveSidebarWidth;
     let latestWidth = startWidth;
@@ -3993,6 +4040,7 @@ export default function App() {
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
+    document.body.dataset.resizing = 'true';
     setDraggingDivider('sidebar');
 
     const onMove = (ev: PointerEvent) => {
@@ -4009,8 +4057,14 @@ export default function App() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) handleEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
+      delete document.body.dataset.resizing;
       setDraggingDivider(null);
       activeResizeCleanupRef.current = null;
       try {
@@ -4033,11 +4087,20 @@ export default function App() {
     e.preventDefault();
     activeResizeCleanupRef.current?.();
 
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
     let latestRatio = effectiveCanvasRatio;
     const prevUserSelect = document.body.style.userSelect;
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
+    document.body.dataset.resizing = 'true';
     setDraggingDivider('canvas-chat');
 
     const onMove = (ev: PointerEvent) => {
@@ -4053,8 +4116,14 @@ export default function App() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) handleEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
+      delete document.body.dataset.resizing;
       setDraggingDivider(null);
       activeResizeCleanupRef.current = null;
       try {
@@ -4071,7 +4140,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen max-w-full overflow-hidden overflow-x-hidden bg-panel text-ink">
+    <div className="flex h-screen w-screen max-w-full overflow-clip bg-panel text-ink">
       {/* Left Collapsible Subject Directory Sidebar */}
       {sidebarOpen && (
         <>
@@ -4093,6 +4162,7 @@ export default function App() {
             isConnectingObsidian={isConnectingObsidian}
             isUploading={isUploading}
             uploadProgressLabel={uploadProgressLabel}
+            uploadingNames={uploadingNames}
             splittingSupplementKey={splittingSupplementKey}
             onToggleTheme={() => setIsDark((d) => !d)}
             onOpenSettings={() => {
@@ -4175,8 +4245,9 @@ export default function App() {
       )}
 
       {/* VS Code Ergonomics: Center Obsidian Canvas + Collapsible Right AI Copilot Chat */}
-      <main ref={mainSplitRef} className="flex min-w-0 flex-1 overflow-hidden">
+      <main ref={mainSplitRef} className="flex min-w-0 flex-1 overflow-clip">
         <CanvasPane
+          isHidden={chatMaximized && !chatCollapsed}
           style={
             chatMaximized && !chatCollapsed
               ? { display: 'none' }

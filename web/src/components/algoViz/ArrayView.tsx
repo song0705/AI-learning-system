@@ -21,11 +21,11 @@ export const ArrayView: React.FC<ArrayViewProps> = ({ structure, showSub }) => {
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-[12.5px] font-bold text-[#0F172A] dark:text-slate-100">
+        <span className="font-mono text-[12.5px] font-semibold text-ink">
           {structure.label}
         </span>
         {structure.description && (
-          <span className="text-[11.5px] text-[#64748B] dark:text-slate-400">
+          <span className="text-[11.5px] text-ink-3">
             {structure.description}
           </span>
         )}
@@ -74,31 +74,31 @@ export const ArrayView: React.FC<ArrayViewProps> = ({ structure, showSub }) => {
 
                 {/* Index row (0..N-1) */}
                 {showIndexRow && (
-                  <div className="mb-0.5 text-[10px] font-mono leading-tight tabular-nums text-[#94A3B8] dark:text-slate-500">
+                  <div className="mb-0.5 text-[10px] font-mono leading-tight tabular-nums text-ink-3">
                     {indexStart + idx}
                   </div>
                 )}
 
                 {/* Optional bucket / key label header row (e.g. -, a, b, c, d, e, f) */}
                 {hasHeaders && (
-                  <div className="mb-1 text-[11.5px] font-mono font-semibold leading-tight text-[#334155] dark:text-slate-300">
+                  <div className="mb-1 text-[11.5px] font-mono font-semibold leading-tight text-ink-2">
                     {structure.headers?.[idx] ?? ''}
                   </div>
                 )}
 
                 {/* Main Cell Box */}
                 <div
-                  className={`relative flex w-full flex-col items-center justify-center rounded-lg border px-1.5 transition-all duration-150 ${
+                  className={`relative flex w-full flex-col items-center justify-center rounded border px-1.5 transition-all duration-150 ${
                     isWideBucket ? 'h-[48px]' : 'h-[46px]'
                   } ${getCellToneClass(cell.state)}`}
                 >
                   {cell.badge && (
-                    <span className="absolute right-0.5 top-0.5 rounded bg-[#0284C7]/12 px-1 text-[9px] font-mono font-bold leading-3 text-[#0369A1] dark:bg-sky-400/20 dark:text-sky-300">
+                    <span className="absolute right-0.5 top-0.5 rounded bg-accent/[0.1] px-1 text-[9px] font-mono font-semibold leading-3 text-accent">
                       {cell.badge}
                     </span>
                   )}
                   <span
-                    className={`font-mono font-bold leading-none ${
+                    className={`font-mono font-semibold leading-none ${
                       displayVal.length > 3 ? 'text-[11.5px]' : 'text-[14.5px]'
                     }`}
                   >

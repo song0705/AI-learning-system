@@ -6,7 +6,7 @@
 
 ---
 
-## 1. 怎么画才好看懂（7 条硬规范，所有图必须遵守）
+## 1. 怎么画才好看懂（8 条硬规范，所有图必须遵守）
 
 1. **一屏看完 + 左右横排优先**：
    - 整个交互组件总高度控制在 **320–450px（严禁超过 480px）**，保证在笔记本分屏工作台里也能一屏看完，绝不画出拖两屏的长图。
@@ -30,6 +30,15 @@
 7. **右侧配 5–10 行同步高亮代码 + 易错点「错误写法」切换**：
    - 右侧放 **5–10 行简洁 C/C++ 核心代码**，每步高亮当前执行的 1–2 行，图与代码一一对应。
    - 遇到经典易错点（如指针赋值顺序写反、Dijkstra 遇到负边、二分边界漏写 `±1`、循环更新覆盖旧值），在顶部加一个 **「正确写法 / 错误写法」切换按钮**，让读者亲眼看到错误在哪一步失效（并把触发失效的节点/边界同步标红）。
+8. **视觉克制，像教材插图而不是营销页（去 AI 味）**：
+   - **标题只写一次**：只写在首行 `<!-- title: 单链表反转 -->`（名词短语，≤ 12 字），工作台卡片头会显示它；图内不再放 `<h2>` 大标题、副标题或“XX 原例与四阶段手算表 / 深度演示 / 完整流程”式修饰语。
+   - **不套卡片**：沙盒 `body` 已在工作台卡片里，**不要再包带边框/阴影/圆角的外层 `.wrap` 卡片**，更不要卡中卡；分区一律用 `1px var(--border)` 细线。仅画布、代码区可各有一圈细边框。
+   - **禁用装饰**：零 emoji（✅ ❌ ⚠️ 🎉 👉 ▶ ↻ 等）、零渐变、零 `box-shadow`/发光 ring、零胶囊（`border-radius: 999px`）按钮和“圆点 + 文字”状态胶囊、零脉冲/弹跳动画；圆角统一 `var(--radius)`（4px）。
+   - **按钮**：直接沿用沙盒默认 `<button>` 样式（细边框、灰字、悬停变浅底），**不要写实心蓝底白字**；最多一个主按钮（「下一步」）只加粗字重；文案 2–4 字（上一步 / 下一步 / 播放 / 重置），不加箭头符号；控制条只占 1 行。
+   - **颜色只表达状态**：大面积底色只用 `--surface` / `--bg`；4 种语义色只用于描边、文字和 `*-soft` 浅底（≤ 8% 透明度），不得用来填满按钮、标签页或整块说明框。
+   - **文字去话术**：不写「点「下一步」开始…」「尚未开始」「让我们来看看」「恭喜，结果一致 ✅」之类引导/庆祝语；初始步直接陈述初始数据；结论写进最后一步的 1 行说明，不单独做绿色总结框。
+   - **图例**：≤ 4 项、单行、每项「色块 + ≤ 6 字」（如“蓝 读取”“橙 本步写入”），放在画布下方一行灰字；不写成多行段落。
+   - **字号字重**：正文 12–13px、代码 11.5–12px 等宽；只有当前值/当前代码行用 600 字重，其余 400–500，不全篇加粗。
 
 ---
 
@@ -76,7 +85,10 @@ defaultScenario: neg
 ## 3. ` ```visual-html ` 沙盒变量与高标准示范样板
 
 渲染器在离线 `iframe sandbox="allow-scripts"` 中运行，自动测量高度并同步浅/深色主题。**零外链 CDN**，一律使用内置 CSS 变量：
-- 表面与文字：`--bg`、`--surface`、`--surface-2`、`--border`、`--text`、`--text-muted`、`--text-subtle`
+- 表面与文字（暖纸色，与工作台一致）：`--bg`（body 默认的浅灰图卡底色，用来和白色笔记页区分）、`--surface`（画布、节点、格子、代码区的白底，衬在 `--bg` 上）、`--surface-2`、`--border`、`--border-strong`、`--text`、`--text-muted`、`--text-subtle`
+- **层次规则**：图卡底 `--bg` → 画布/代码区 `--surface` → 节点填充 `--surface` 或语义 `*-soft`。画布和代码区必须显式写 `background: var(--surface)`，不要让它们和图卡底同色；也不要把 body 改成白色（会和笔记页融在一起）
+- 字体与圆角：`--font-sans`、`--font-mono`、`--radius`（4px）
+- 沙盒已内置克制的 `<button>` 默认样式（细边框 + 灰字 + 悬停浅底），按钮无需自定义配色
 - 固定 4 语义色：`--accent` / `--accent-soft` / `--accent-border`（蓝）、`--amber` / `--amber-soft` / `--amber-border`（橙）、`--green` / `--green-soft` / `--green-border`（绿）、`--red` / `--red-soft` / `--red-border`（红）
 
 ### 示范样板：单链表反转完整流程（总高 ~370px · 横排 · 指针平滑滑动 · 完整收尾 · 错写红高亮 NULL）
@@ -85,43 +97,41 @@ defaultScenario: neg
 
 ````markdown
 ```visual-html
-<!-- title: 单链表反转：三指针微步演示与常见错写对比 -->
+<!-- title: 单链表反转 -->
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: var(--text); }
-  .wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px; }
-  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 9px; }
-  .grp { display: flex; align-items: center; gap: 6px; }
-  .btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
-  .btn.pri { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); font-weight: 600; }
-  .btn.err-on { background: var(--red-soft); color: var(--red); border-color: var(--red-border); font-weight: 600; }
-  .btn:disabled { opacity: 0.4; cursor: default; }
-  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; align-items: start; }
+  /* 不包外层卡片：body 已在工作台卡片内；按钮沿用沙盒默认样式 */
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .grp { display: flex; align-items: center; gap: 4px; }
+  .pri { color: var(--text); font-weight: 600; }
+  .on-mode { color: var(--text); background: var(--surface-2); }
+  .err-on { color: var(--red); border-color: var(--red-border); }
+  .idx { font: 11px var(--font-mono); color: var(--text-subtle); margin-left: 6px; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: start; }
   @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
-  .stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
-  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--text-muted); padding: 4px 4px 0; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .stage { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--text-subtle); padding: 4px 2px 0; }
+  .sw { display: inline-block; width: 9px; height: 9px; border: 1.5px solid; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .side { display: flex; flex-direction: column; gap: 8px; }
-  .code { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 0; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .code { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 0; font: 11.5px/1.65 var(--font-mono); }
   .cl { padding: 0 9px; white-space: pre; color: var(--text-muted); border-left: 2px solid transparent; }
   .cl.on { background: var(--accent-soft); color: var(--text); border-left-color: var(--accent); font-weight: 600; }
   .cl.bad { background: var(--red-soft); color: var(--red); border-left-color: var(--red); font-weight: 600; }
-  .note { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12px; line-height: 1.5; min-height: 46px; }
-  .note.bad { background: var(--red-soft); border-color: var(--red-border); color: var(--red); }
+  .note { border-left: 2px solid var(--border-strong); padding: 1px 0 1px 9px; font-size: 12px; line-height: 1.55; color: var(--text-muted); min-height: 38px; }
+  .note.bad { border-left-color: var(--red); color: var(--red); }
   .ptr { transition: transform 260ms cubic-bezier(.22, 1, .36, 1), opacity 180ms ease; }
   .node-shape { transition: fill 200ms ease, stroke 200ms ease; }
 </style>
-<div class="wrap">
+<div>
   <div class="bar">
     <div class="grp">
-      <button class="btn" id="prevBtn">← 上一步</button>
-      <button class="btn pri" id="nextBtn">下一步 →</button>
-      <button class="btn" id="resetBtn">重置</button>
-      <span id="stepIdx" style="font-size:12px;color:var(--text-muted);margin-left:4px;"></span>
+      <button id="prevBtn">上一步</button>
+      <button class="pri" id="nextBtn">下一步</button>
+      <button id="resetBtn">重置</button>
+      <span class="idx" id="stepIdx"></span>
     </div>
     <div class="grp">
-      <button class="btn pri" id="modeOk">正确写法</button>
-      <button class="btn" id="modeBad">常见错写（漏存 next）</button>
+      <button id="modeOk">正确写法</button>
+      <button id="modeBad">错写：漏存 next</button>
     </div>
   </div>
   <div class="grid">
@@ -151,10 +161,10 @@ defaultScenario: neg
         <g id="layer-badge"></g>
       </svg>
       <div class="legend">
-        <span><i class="dot" style="background:var(--accent)"></i>读取/当前指针</span>
-        <span><i class="dot" style="background:var(--amber)"></i>本步改写</span>
-        <span><i class="dot" style="background:var(--green)"></i>已完成</span>
-        <span><i class="dot" style="background:var(--red)"></i>断链/失效</span>
+        <span><i class="sw" style="border-color:var(--accent)"></i>蓝 读取</span>
+        <span><i class="sw" style="border-color:var(--amber)"></i>橙 本步改写</span>
+        <span><i class="sw" style="border-color:var(--green)"></i>绿 已完成</span>
+        <span><i class="sw" style="border-color:var(--red)"></i>红 断链</span>
       </div>
     </div>
     <div class="side">
@@ -195,7 +205,7 @@ const STEPS_OK = [
 ];
 const STEPS_BAD = [
   { line: 0, pre: "null", cur: "A", nxt: null, edges: [["A","B","norm"],["B","C","norm"]], ghost: [], done: [], badge: { x: 128, y: 40, txt: "初始状态相同", c: "accent" }, note: "对比写法：跳过保存 nxt，直接改写 cur->next。" },
-  { line: 2, pre: "null", cur: "A", nxt: null, edges: [["A","null","write"],["B","C","lost"]], ghost: [["A","B"]], done: [], bad: true, badge: { x: 183, y: 40, txt: "A→B 断开，B→C 失去入口！", c: "red" }, note: "A->next 被覆盖为 NULL 后，B、C 整段彻底失联。" },
+  { line: 2, pre: "null", cur: "A", nxt: null, edges: [["A","null","write"],["B","C","lost"]], ghost: [["A","B"]], done: [], bad: true, badge: { x: 183, y: 40, txt: "A→B 断开，B→C 失去入口", c: "red" }, note: "A->next 被覆盖为 NULL 后，B、C 整段彻底失联。" },
   { line: 4, pre: "A", cur: "null", nxt: null, edges: [["A","null","done"],["B","C","lost"]], ghost: [["A","B"]], done: [], bad: true, nullBad: true, badge: { x: 130, y: 40, txt: "cur 误跳到 NULL，循环提前退出", c: "red" }, note: "cur 读到刚改写的 NULL 提前结束，仅剩孤立节点 A。" }
 ];
 
@@ -210,11 +220,11 @@ function render() {
   const steps = mode === "ok" ? STEPS_OK : STEPS_BAD;
   const code = mode === "ok" ? CODE_OK : CODE_BAD;
   const s = steps[idx];
-  document.getElementById("stepIdx").textContent = `第 ${idx + 1} / ${steps.length} 步`;
+  document.getElementById("stepIdx").textContent = `${idx + 1}/${steps.length}`;
   document.getElementById("prevBtn").disabled = idx === 0;
   document.getElementById("nextBtn").disabled = idx === steps.length - 1;
-  document.getElementById("modeOk").className = mode === "ok" ? "btn pri" : "btn";
-  document.getElementById("modeBad").className = mode === "bad" ? "btn err-on" : "btn";
+  document.getElementById("modeOk").className = mode === "ok" ? "on-mode" : "";
+  document.getElementById("modeBad").className = mode === "bad" ? "err-on" : "";
 
   document.getElementById("codeBox").innerHTML = code.map((ln, i) =>
     `<div class="cl ${i === s.line ? (s.bad ? "bad" : "on") : ""}">${ln.replace(/</g,"&lt;")}</div>`
@@ -265,8 +275,8 @@ function render() {
   if (s.badge) {
     const w = Math.min(260, Math.max(120, s.badge.txt.length * 10 + 18));
     const bx = Math.max(6, Math.min(424 - w, s.badge.x - w / 2));
-    badgeLayer.innerHTML = `<rect x="${bx}" y="${s.badge.y - 14}" width="${w}" height="22" rx="6" fill="var(--${s.badge.c}-soft)" stroke="var(--${s.badge.c}-border)"/>
-      <text x="${bx + w/2}" y="${s.badge.y + 1}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--${s.badge.c})">${s.badge.txt}</text>`;
+    badgeLayer.innerHTML = `<rect x="${bx}" y="${s.badge.y - 14}" width="${w}" height="22" rx="3" fill="var(--surface)" stroke="var(--${s.badge.c}-border)"/>
+      <text x="${bx + w/2}" y="${s.badge.y + 1}" text-anchor="middle" font-size="11" fill="var(--${s.badge.c})">${s.badge.txt}</text>`;
   } else {
     badgeLayer.innerHTML = "";
   }
@@ -288,3 +298,4 @@ render();
 - 所有节点/格子是否固定坐标、指针是否平滑滑动、每步是否只变 1 处并演完完整收尾？
 - 旧值/断边是否留痕，原因是否就地标在变动处，且右侧说明框严控 **1–2 行（≤ 40 字）**？
 - 颜色是否严格限于蓝/橙/绿/红 4 色，右侧是否配 5–10 行同步高亮代码？
+- 去 AI 味：图内无重复大标题、无外层卡片/卡中卡、无 emoji/渐变/阴影/胶囊/实心蓝按钮，按钮文案 2–4 字，图例 ≤ 4 项单行，无「点下一步开始」「✅ 结果一致」之类话术？

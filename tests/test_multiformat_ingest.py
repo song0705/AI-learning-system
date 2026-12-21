@@ -279,3 +279,21 @@ def test_folder_materials_validation_and_api_link_markdown(
     )
     assert up_resp.status_code == 200, up_resp.text
     assert up_resp.json()["book"]["file_name"] == "handout.md"
+
+
+def test_soffice_env_provides_macos_cjk_fontconfig(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from ai_learning.pdf_pipeline.pptx_extractor import _build_soffice_env
+
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    env = _build_soffice_env(tmp_path)
+    fc_file = Path(env["FONTCONFIG_FILE"])
+    assert fc_file.is_file()
+    xml_text = fc_file.read_text(encoding="utf-8")
+    assert "PingFang SC" in xml_text
+    assert "微软雅黑" in xml_text
+    assert "com_apple_MobileAsset_Font8" in xml_text

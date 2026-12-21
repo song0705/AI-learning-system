@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Maximize2,
@@ -10,7 +9,6 @@ import {
   Play,
   RotateCcw,
   X,
-  XCircle,
 } from 'lucide-react';
 import { parseAlgoVizBlock, resolveNavStep } from '../../utils/algoViz/engine';
 import type {
@@ -39,21 +37,21 @@ function LegendSwatch({ state, shape }: { state: LegendItem['state']; shape?: Le
   if (shape === 'circle' || shape === 'dashed_circle') {
     const circleCls =
       state === 'empty'
-        ? 'border-[#CBD5E1] bg-[#F8FAFC] dark:border-slate-600 dark:bg-slate-900'
+        ? 'border-line-strong bg-paper'
         : state === 'read'
-        ? 'border-[#2563EB] bg-[#EFF6FF] dark:border-blue-400 dark:bg-blue-950/60'
+        ? 'border-accent bg-accent/[0.07]'
         : state === 'done'
-        ? 'border-[#10B981] bg-[#ECFDF5] dark:border-emerald-500 dark:bg-emerald-950/60'
+        ? 'border-ok bg-ok/[0.08]'
         : state === 'active'
-        ? 'border-[#B45309] bg-[#FFFBEB] dark:border-amber-400 dark:bg-amber-950/60'
+        ? 'border-warn bg-warn/[0.08]'
         : state === 'write'
-        ? 'border-[#059669] bg-[#ECFDF5] dark:border-emerald-400 dark:bg-emerald-950/60'
+        ? 'border-warn bg-warn/[0.08]'
         : state === 'rejected'
-        ? 'border-dashed border-[#EF4444] bg-[#FEF2F2] dark:border-rose-400 dark:bg-rose-950/60'
-        : 'border-[#94A3B8] bg-white dark:border-slate-500 dark:bg-slate-800';
+        ? 'border-dashed border-bad bg-bad/[0.07]'
+        : 'border-line-strong bg-panel';
     return (
       <span
-        className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full border-[2px] ${
+        className={`inline-block h-3 w-3 shrink-0 rounded-full border-[1.5px] ${
           shape === 'dashed_circle' ? 'border-dashed' : ''
         } ${circleCls}`}
       />
@@ -62,45 +60,45 @@ function LegendSwatch({ state, shape }: { state: LegendItem['state']; shape?: Le
   switch (state) {
     case 'read':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#3B82F6] bg-[#EFF6FF] dark:border-blue-400 dark:bg-blue-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-accent bg-accent/[0.07]" />
       );
     case 'write':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#F97316] bg-[#FFF7ED] dark:border-orange-400 dark:bg-orange-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-warn bg-warn/[0.08]" />
       );
     case 'compare':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#8B5CF6] bg-[#F5F3FF] dark:border-violet-400 dark:bg-violet-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-dashed border-accent bg-panel" />
       );
     case 'swap':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#EF4444] bg-[#FEF2F2] dark:border-rose-400 dark:bg-rose-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-bad bg-bad/[0.07]" />
       );
     case 'rejected':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border-[2px] border-dashed border-[#EF4444] bg-[#FEF2F2] dark:border-rose-400 dark:bg-rose-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded-full border-[1.5px] border-dashed border-bad bg-bad/[0.07]" />
       );
     case 'done':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#10B981] bg-[#ECFDF5] dark:border-emerald-500 dark:bg-emerald-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-ok bg-ok/[0.08]" />
       );
     case 'active':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-[#B45309] bg-[#FFFBEB] dark:border-amber-400 dark:bg-amber-950/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-warn bg-warn/[0.08]" />
       );
     case 'stale':
     case 'empty':
       return (
-        <span className="inline-block h-3.5 w-3.5 shrink-0 rounded border-[1.5px] border-dashed border-[#94A3B8] bg-[#F8FAFC] dark:border-slate-600 dark:bg-slate-900/60" />
+        <span className="inline-block h-3 w-3 shrink-0 rounded border-[1.5px] border-dashed border-line-strong bg-paper" />
       );
     case 'red_edge':
       return (
-        <span className="inline-block h-0.5 w-4 shrink-0 rounded-full bg-[#DC2626] dark:bg-rose-400" />
+        <span className="inline-block h-0.5 w-4 shrink-0 rounded-full bg-bad" />
       );
     case 'sub':
     default:
       return (
-        <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-[#CBD5E1] bg-white font-mono text-[8px] text-[#64748B] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+        <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center rounded border border-line-strong bg-panel font-mono text-[8px] text-ink-3">
           0
         </span>
       );
@@ -253,14 +251,8 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
 
   const progressPct = maxStep > 0 ? Math.round((clampedStep / maxStep) * 100) : 100;
   const phaseStatusText = hasPhases
-    ? clampedStep === 0 && frame.phaseIndex < 0
-      ? `尚未开始  |  阶段 0/${compiled.phases.length}`
-      : `第 ${clampedStep}/${maxStep} 步  |  阶段 ${Math.max(1, frame.phaseIndex + 1)}/${compiled.phases.length}`
-    : frame.badgeLabel
-    ? `第 ${clampedStep + 1} / ${totalFrames} 步`
-    : clampedStep === 0
-    ? `初始状态  |  0/${maxStep}`
-    : `第 ${clampedStep}/${maxStep} 步`;
+    ? `${clampedStep}/${maxStep} · 阶段 ${Math.max(0, frame.phaseIndex + 1)}/${compiled.phases.length}`
+    : `${clampedStep}/${maxStep}`;
 
   const codeLines = useMemo(() => (frame.code ? frame.code.split('\n') : []), [frame.code]);
   const activeLineSet = useMemo(() => new Set(frame.activeLines), [frame.activeLines]);
@@ -270,29 +262,27 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       data-testid="algo-viz-card"
-      className={`not-prose flex flex-col gap-3 rounded-2xl border border-[#DCE4EE] bg-[#F6F8FB] p-4 text-[#0F172A] outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]/35 dark:border-slate-800 dark:bg-[#0C1424] dark:text-slate-100 ${
-        isFullscreen ? 'h-full overflow-y-auto p-5' : ''
+      className={`not-prose flex flex-col rounded-md border border-line bg-figure text-ink outline-none focus-visible:border-line-strong ${
+        isFullscreen ? 'h-full overflow-y-auto' : ''
       }`}
     >
-      {/* Row 1: Title + Subtitle + Scenario Toggle + Fullscreen Trigger */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* Header: plain title + data line, scenario switch, fullscreen */}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 px-4 pb-2 pt-3">
         <div className="min-w-0 flex-1">
-          <h4 className="m-0 text-[16px] font-bold tracking-tight text-[#0F172A] dark:text-slate-100">
-            {rootTitle}
-          </h4>
+          <h4 className="m-0 text-[14px] font-semibold leading-snug text-ink">{rootTitle}</h4>
           {compiled.subtitle && (
-            <p className="mt-1 m-0 font-mono text-[12px] leading-relaxed text-[#64748B] dark:text-slate-400">
+            <p className="m-0 mt-0.5 font-mono text-[11.5px] leading-relaxed text-ink-3">
               {compiled.subtitle}
             </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {scenarios && scenarios.length > 1 && (
             <div
               role="group"
               aria-label="切换测试场景"
               data-testid="algo-viz-scenarios"
-              className="inline-flex items-center rounded-xl border border-[#DCE4EE] bg-white p-0.5 text-[12px] shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-700 dark:bg-[#131C2E]"
+              className="inline-flex items-center divide-x divide-line overflow-hidden rounded border border-line text-[12px]"
             >
               {scenarios.map((sc) => {
                 const active = sc.id === selectedScenarioId;
@@ -303,10 +293,8 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                     data-testid={`algo-viz-scenario-${sc.id}`}
                     aria-pressed={active}
                     onClick={() => onSelectScenario(sc.id)}
-                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                      active
-                        ? 'bg-[#1D4ED8] font-semibold text-white shadow-sm dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-300 dark:hover:text-white'
+                    className={`px-2 py-0.5 transition-colors ${
+                      active ? 'bg-panel font-medium text-ink' : 'text-ink-3 hover:text-ink'
                     }`}
                   >
                     {sc.label}
@@ -321,21 +309,21 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
             title={isFullscreen ? '退出全屏 (ESC)' : '全屏演示'}
             aria-label={isFullscreen ? '退出全屏' : '全屏演示'}
             data-testid={isFullscreen ? 'algo-viz-close-fs' : 'algo-viz-open-fs'}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#475569] shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition hover:border-[#BAE6FD] hover:bg-[#F0F9FF] hover:text-[#0369A1] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-300 dark:hover:border-sky-800 dark:hover:text-sky-300"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-ink-3 transition-colors hover:bg-panel hover:text-ink"
           >
-            {isFullscreen ? <X className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {isFullscreen ? <X className="h-3.5 w-3.5" /> : <Maximize2 className="h-3 w-3" />}
             <span>{isFullscreen ? '关闭' : '全屏'}</span>
           </button>
         </div>
       </div>
 
-      {/* Algorithm Comparison Tabs (when multi-tab spec is active) */}
+      {/* Algorithm tabs: underline style, no filled pills */}
       {tabs && tabs.length > 1 && (
         <div
           role="tablist"
           aria-label="切换算法"
           data-testid="algo-viz-tabs"
-          className="inline-flex w-fit flex-wrap items-center gap-1 rounded-xl border border-[#DCE4EE] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-700 dark:bg-[#131C2E]"
+          className="flex flex-wrap items-end gap-x-4 border-b border-line px-4"
         >
           {tabs.map((tab) => {
             const active = tab.id === selectedTabId;
@@ -347,10 +335,10 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                 data-testid={`algo-viz-tab-${tab.id}`}
                 aria-selected={active}
                 onClick={() => onSelectTab(tab.id)}
-                className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium transition ${
+                className={`-mb-px border-b-2 pb-1.5 pt-0.5 text-[12.5px] transition-colors ${
                   active
-                    ? 'bg-[#1D4ED8] font-semibold text-white shadow-sm dark:bg-sky-500 dark:text-slate-950'
-                    : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                    ? 'border-ink font-medium text-ink'
+                    : 'border-transparent text-ink-3 hover:text-ink-2'
                 }`}
               >
                 {tab.label}
@@ -360,222 +348,211 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
         </div>
       )}
 
-      {/* Row 2: Controls Strip (逐步|按阶段 + Transport + Toggles + Progress) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 print:hidden">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Granularity Segmented Switch */}
-          {hasPhases && (
-            <div
-              role="group"
-              aria-label="步进粒度"
-              className="inline-flex items-center rounded-lg border border-[#DCE4EE] bg-[#EDF2F7] p-0.5 text-[12px] dark:border-slate-700 dark:bg-slate-800/90"
-            >
-              <button
-                type="button"
-                data-testid="algo-viz-mode-step"
-                onClick={() => setGranularity('step')}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
-                  granularity === 'step'
-                    ? 'bg-[#E0F2FE] text-[#0369A1] shadow-sm dark:bg-sky-900/70 dark:text-sky-200'
-                    : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                逐步
-              </button>
-              <button
-                type="button"
-                data-testid="algo-viz-mode-phase"
-                onClick={() => setGranularity('phase')}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
-                  granularity === 'phase'
-                    ? 'bg-[#E0F2FE] text-[#0369A1] shadow-sm dark:bg-sky-900/70 dark:text-sky-200'
-                    : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                按阶段
-              </button>
-            </div>
-          )}
-
-          {/* Step Transport */}
-          <div className="inline-flex items-center gap-1.5">
+      {/* Toolbar: one quiet row */}
+      <div
+        className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 print:hidden ${
+          tabs && tabs.length > 1 ? '' : 'border-t border-line'
+        }`}
+      >
+        {hasPhases && (
+          <div
+            role="group"
+            aria-label="步进粒度"
+            className="inline-flex items-center divide-x divide-line overflow-hidden rounded border border-line text-[12px]"
+          >
             <button
               type="button"
-              disabled={!canPrev}
-              onClick={handlePrev}
-              data-testid="algo-viz-prev"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#334155] transition enabled:hover:border-[#CBD5E1] enabled:hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-200 dark:enabled:hover:bg-slate-800"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              <span>上一步</span>
-            </button>
-            <button
-              type="button"
-              disabled={!canNext}
-              onClick={handleNext}
-              data-testid="algo-viz-next"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition enabled:hover:border-[#0284C7] enabled:hover:bg-[#F0F9FF] enabled:hover:text-[#0369A1] disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-600 dark:bg-[#162235] dark:text-white dark:enabled:hover:border-sky-500 dark:enabled:hover:bg-sky-950/60"
-            >
-              <span>下一步</span>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (clampedStep >= maxStep) {
-                  setStepIndex(0);
-                  setIsPlaying(true);
-                } else {
-                  setIsPlaying((p) => !p);
-                }
-              }}
-              data-testid="algo-viz-play"
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition ${
-                isPlaying
-                  ? 'border-[#0284C7] bg-[#E0F2FE] text-[#0369A1] dark:border-sky-500 dark:bg-sky-950/70 dark:text-sky-200'
-                  : 'border-[#DCE4EE] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-200 dark:hover:bg-slate-800'
+              data-testid="algo-viz-mode-step"
+              onClick={() => setGranularity('step')}
+              className={`px-2 py-0.5 transition-colors ${
+                granularity === 'step' ? 'bg-panel font-medium text-ink' : 'text-ink-3 hover:text-ink'
               }`}
             >
-              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              <span>{isPlaying ? '暂停' : '自动播放'}</span>
+              逐步
             </button>
-
             <button
               type="button"
-              onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
-              title="切换自动播放倍速"
-              className="rounded-lg border border-[#DCE4EE] bg-white px-2 py-1.5 font-mono text-[11px] font-semibold text-[#475569] transition hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-300 dark:hover:bg-slate-800"
+              data-testid="algo-viz-mode-phase"
+              onClick={() => setGranularity('phase')}
+              className={`px-2 py-0.5 transition-colors ${
+                granularity === 'phase' ? 'bg-panel font-medium text-ink' : 'text-ink-3 hover:text-ink'
+              }`}
             >
-              {SPEEDS[speedIdx].label}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleReset}
-              data-testid="algo-viz-reset"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#475569] transition hover:bg-[#F8FAFC] hover:text-[#0F172A] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>重置</span>
+              按阶段
             </button>
           </div>
+        )}
 
-          {/* Dynamic Toggles (e.g. 显示原下标) */}
-          {compiled.toggles.map((toggle) => {
-            const checked = toggleValues[toggle.id] ?? toggle.defaultValue;
-            return (
-              <label
-                key={toggle.id}
-                className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-[#DCE4EE] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#334155] transition hover:border-[#BAE6FD] dark:border-slate-700 dark:bg-[#131C2E] dark:text-slate-200"
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => onToggleChange(toggle.id, e.target.checked)}
-                  data-testid={`algo-viz-toggle-${toggle.id}`}
-                  className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#0284C7]"
-                />
-                <span>{toggle.label}</span>
-              </label>
-            );
-          })}
-        </div>
-
-        {/* Right Progress Counter + Bar */}
-        <div className="flex min-w-[165px] flex-col items-end gap-1">
-          <span
-            data-testid="algo-viz-status"
-            className="text-[11.5px] font-medium tabular-nums text-[#64748B] dark:text-slate-400"
+        <div className="inline-flex items-center divide-x divide-line overflow-hidden rounded border border-line text-[12px]">
+          <button
+            type="button"
+            disabled={!canPrev}
+            onClick={handlePrev}
+            data-testid="algo-viz-prev"
+            title="上一步（←）"
+            className="inline-flex items-center gap-0.5 px-2 py-0.5 text-ink-2 transition-colors enabled:hover:bg-panel enabled:hover:text-ink disabled:cursor-not-allowed disabled:text-ink-3/60"
           >
-            {phaseStatusText}
-          </span>
-          <div className="h-1.5 w-full max-w-[190px] overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-[#0284C7] transition-all duration-200 dark:bg-sky-400"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>上一步</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canNext}
+            onClick={handleNext}
+            data-testid="algo-viz-next"
+            title="下一步（→）"
+            className="inline-flex items-center gap-0.5 px-2 py-0.5 font-medium text-ink transition-colors enabled:hover:bg-panel disabled:cursor-not-allowed disabled:font-normal disabled:text-ink-3/60"
+          >
+            <span>下一步</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
+
+        <div className="inline-flex items-center gap-0.5 text-[12px]">
+          <button
+            type="button"
+            onClick={() => {
+              if (clampedStep >= maxStep) {
+                setStepIndex(0);
+                setIsPlaying(true);
+              } else {
+                setIsPlaying((p) => !p);
+              }
+            }}
+            data-testid="algo-viz-play"
+            title="自动播放（空格）"
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-panel ${
+              isPlaying ? 'text-accent' : 'text-ink-2 hover:text-ink'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            <span>{isPlaying ? '暂停' : '播放'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
+            title="切换自动播放倍速"
+            className="rounded px-1.5 py-0.5 font-mono text-[11px] text-ink-3 transition-colors hover:bg-panel hover:text-ink"
+          >
+            {SPEEDS[speedIdx].label}
+          </button>
+          <button
+            type="button"
+            onClick={handleReset}
+            data-testid="algo-viz-reset"
+            title="重置（R）"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-ink-2 transition-colors hover:bg-panel hover:text-ink"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>重置</span>
+          </button>
+        </div>
+
+        {compiled.toggles.map((toggle) => {
+          const checked = toggleValues[toggle.id] ?? toggle.defaultValue;
+          return (
+            <label
+              key={toggle.id}
+              className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[12px] text-ink-2"
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => onToggleChange(toggle.id, e.target.checked)}
+                data-testid={`algo-viz-toggle-${toggle.id}`}
+                className="h-3 w-3 accent-accent"
+              />
+              <span>{toggle.label}</span>
+            </label>
+          );
+        })}
+
+        <span
+          data-testid="algo-viz-status"
+          className="ml-auto font-mono text-[11px] tabular-nums text-ink-3"
+        >
+          {phaseStatusText}
+        </span>
       </div>
 
-      {/* Row 3: Clickable Phase Pills */}
+      {/* Progress: a single hairline instead of a rounded pill bar */}
+      <div className="relative h-px bg-line" aria-hidden="true">
+        <div
+          className="absolute inset-y-0 left-0 bg-ink-3 transition-[width] duration-200"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
+      {/* Phase stepper: numbered text, no pills or dots */}
       {hasPhases && (
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="算法阶段">
+        <div
+          className="flex flex-wrap items-center gap-x-1 gap-y-1 px-4 pt-2.5 text-[12px]"
+          role="tablist"
+          aria-label="算法阶段"
+        >
           {compiled.phases.map((phase, pIdx) => {
             const isActive =
               frame.phaseIndex === pIdx || (clampedStep === 0 && frame.phaseIndex < 0 && pIdx === 0);
-            const isDone = frame.phaseIndex > pIdx || (frame.phaseIndex === pIdx && frame.isPhaseEnd && clampedStep === maxStep);
+            const isDone =
+              frame.phaseIndex > pIdx ||
+              (frame.phaseIndex === pIdx && frame.isPhaseEnd && clampedStep === maxStep);
             return (
-              <button
-                key={phase.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => handlePhaseClick(pIdx)}
-                data-testid={`algo-viz-phase-${pIdx}`}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition ${
-                  isActive
-                    ? 'border-[#FDBA74] bg-[#FFF7ED] font-semibold text-[#C2410C] shadow-[0_1px_2px_rgba(234,88,12,0.08)] dark:border-orange-500/70 dark:bg-orange-950/60 dark:text-orange-200'
-                    : isDone
-                    ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300'
-                    : 'border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#CBD5E1] hover:text-[#334155] dark:border-slate-800 dark:bg-[#131C2E] dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
+              <React.Fragment key={phase.id}>
+                {pIdx > 0 && <span className="select-none text-ink-3/70">/</span>}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => handlePhaseClick(pIdx)}
+                  data-testid={`algo-viz-phase-${pIdx}`}
+                  className={`inline-flex items-baseline gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-panel ${
                     isActive
-                      ? 'bg-[#EA580C] dark:bg-orange-400'
+                      ? 'bg-panel font-medium text-ink'
                       : isDone
-                      ? 'bg-[#10B981] dark:bg-emerald-400'
-                      : 'bg-[#CBD5E1] dark:bg-slate-600'
+                      ? 'text-ink-2'
+                      : 'text-ink-3 hover:text-ink-2'
                   }`}
-                />
-                <span>
-                  {pIdx + 1} {phase.label}
-                </span>
-              </button>
+                >
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${isDone ? 'text-ok' : ''}`}
+                  >
+                    {pIdx + 1}
+                  </span>
+                  <span>{phase.label}</span>
+                </button>
+              </React.Fragment>
             );
           })}
         </div>
       )}
 
-      {/* Row 4: Main Synchronized 2-Column Workspace */}
+      {/* Main: figure on the left, code + step notes on the right, divided by a hairline */}
       <div
-        className={`grid gap-3 ${
+        className={`grid ${
           hasRightPanel && (isWide || isFullscreen)
-            ? 'grid-cols-[minmax(0,1.35fr)_minmax(290px,1fr)]'
+            ? 'grid-cols-[minmax(0,1.4fr)_minmax(270px,1fr)]'
             : 'grid-cols-1'
         }`}
       >
-        {/* Left White Panel: Hint + Multi-Structure Canvas + Vars + Caption */}
-        <div className="flex min-w-0 flex-col justify-between gap-3.5 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#111B2E]">
-          <div className="space-y-4">
+        <div className="flex min-w-0 flex-col justify-between gap-3 px-4 py-3">
+          <div className="space-y-3.5">
             {compiled.hint && (
-              <div className="rounded-lg border border-[#E5EAF0] bg-[#F8FAFC] px-3 py-2 text-[11.5px] leading-relaxed text-[#64748B] dark:border-slate-800 dark:bg-[#0D1525] dark:text-slate-400">
-                {compiled.hint}
-              </div>
+              <p className="m-0 text-[11.5px] leading-relaxed text-ink-3">{compiled.hint}</p>
             )}
 
-            {/* Synchronized Structures */}
             <div className="space-y-4">
               {frame.structures.map((st) => renderStructure(st, showSub, isDark))}
             </div>
 
-            {/* Live Variable Watch Bar */}
             {frame.vars.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF1F5] pt-2.5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-line pt-2 font-mono text-[11.5px]">
                 {frame.vars.map((v, idx) => (
                   <span
                     key={`${v.name}-${idx}`}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11.5px] ${
-                      v.highlight
-                        ? 'border-[#FDBA74] bg-[#FFF7ED] font-semibold text-[#C2410C] dark:border-orange-700/80 dark:bg-orange-950/50 dark:text-orange-200'
-                        : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] dark:border-slate-700/80 dark:bg-[#0D1525] dark:text-slate-300'
-                    }`}
+                    className={v.highlight ? 'font-semibold text-warn' : 'text-ink-2'}
                   >
-                    <span className="text-[#64748B] dark:text-slate-400">{v.name}</span>
-                    <span className="opacity-50">=</span>
+                    <span className={v.highlight ? '' : 'text-ink-3'}>{v.name}</span>
+                    <span className="mx-0.5 text-ink-3">=</span>
                     <span>{String(v.value)}</span>
                   </span>
                 ))}
@@ -583,11 +560,10 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
             )}
           </div>
 
-          {/* Step Caption Banner (Blue Left Bar) or Rich Legend + LegendNote */}
           {compiled.legendNote ? (
-            <div className="space-y-2 border-t border-[#EDF1F5] pt-3 dark:border-slate-800">
+            <div className="space-y-1.5 border-t border-line pt-2.5">
               {compiled.legend.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11.5px] text-[#475569] dark:text-slate-300">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3">
                   {compiled.legend.map((item, idx) => (
                     <span key={`${item.state}-${idx}`} className="inline-flex items-center gap-1.5">
                       <LegendSwatch state={item.state} shape={item.shape} />
@@ -596,39 +572,38 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                   ))}
                 </div>
               )}
-              <p className="m-0 whitespace-pre-line text-[11.5px] leading-relaxed text-[#64748B] dark:text-slate-400">
+              <p className="m-0 whitespace-pre-line text-[11.5px] leading-relaxed text-ink-3">
                 {compiled.legendNote}
               </p>
             </div>
           ) : (
             frame.caption && (
-              <div
+              <p
                 aria-live="polite"
-                className="rounded-r-lg border-l-[3px] border-l-[#0284C7] bg-[#F8FBFF] px-3 py-2 text-[12.5px] leading-relaxed text-[#334155] dark:border-l-sky-400 dark:bg-sky-950/25 dark:text-slate-200"
+                className="m-0 border-l-2 border-line-strong pl-2.5 text-[12.5px] leading-relaxed text-ink-2"
               >
                 {frame.caption}
-              </div>
+              </p>
             )
           )}
         </div>
 
-        {/* Right White Panel: Synchronized Phase Code + Rich Inspector Card */}
         {hasRightPanel && (
-          <div className="flex min-w-0 flex-col gap-3">
+          <div
+            className={`flex min-w-0 flex-col gap-3 px-4 py-3 ${
+              isWide || isFullscreen ? 'border-l border-line' : 'border-t border-line'
+            }`}
+          >
             {hasCode && (
-              <div className="flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#111B2E]">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-semibold text-[#0F172A] dark:text-slate-100">
-                    {frame.codeTitle}
-                  </span>
+              <div className="flex flex-col">
+                <div className="mb-1.5 flex items-baseline justify-between gap-2 text-[11.5px] text-ink-3">
+                  <span>{frame.codeTitle}</span>
                   {frame.codeLang && (
-                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                      {frame.codeLang}
-                    </span>
+                    <span className="font-mono text-[10px] uppercase">{frame.codeLang}</span>
                   )}
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-[#E5EAF0] bg-[#F8FAFC] py-2 font-mono text-[12px] leading-6 dark:border-slate-800 dark:bg-[#0B1220]">
+                <div className="overflow-x-auto rounded border border-line bg-panel py-1.5 font-mono text-[12px] leading-6">
                   {codeLines.map((line, idx) => {
                     const lineNo = idx + 1;
                     const isActiveLine = activeLineSet.has(lineNo);
@@ -636,13 +611,13 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                       <div
                         key={lineNo}
                         data-active-line={isActiveLine ? 'true' : undefined}
-                        className={`flex items-baseline gap-2.5 whitespace-pre px-3 transition-colors ${
+                        className={`flex items-baseline gap-2.5 whitespace-pre border-l-2 px-3 transition-colors ${
                           isActiveLine
-                            ? 'border-l-[2.5px] border-l-[#F59E0B] bg-[#FEF3C7]/75 font-medium text-[#0F172A] dark:border-l-amber-400 dark:bg-amber-500/15 dark:text-amber-100'
-                            : 'border-l-[2.5px] border-l-transparent text-[#334155] dark:text-slate-300'
+                            ? 'border-l-accent bg-accent/[0.07] text-ink'
+                            : 'border-l-transparent text-ink-2'
                         }`}
                       >
-                        <span className="w-4 shrink-0 select-none text-right text-[10.5px] tabular-nums text-[#94A3B8] dark:text-slate-600">
+                        <span className="w-4 shrink-0 select-none text-right text-[10.5px] tabular-nums text-ink-3">
                           {lineNo}
                         </span>
                         <span className="flex-1">{line || ' '}</span>
@@ -651,79 +626,80 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                   })}
                 </div>
                 {frame.lineNote && (
-                  <div className="mt-2 flex items-center gap-1.5 rounded-md border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-1 font-mono text-[11px] font-medium text-[#C2410C] dark:border-orange-800/70 dark:bg-orange-950/45 dark:text-orange-200">
-                    <span className="shrink-0 opacity-70">本步状态</span>
-                    <span className="truncate">{frame.lineNote}</span>
+                  <div className="mt-1.5 truncate font-mono text-[11px] text-ink-3">
+                    {frame.lineNote}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Rich Step Inspector Card */}
-            <div className="flex flex-1 flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#111B2E]">
+            <div className="flex flex-1 flex-col gap-2.5">
               {frame.banner && (
                 <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-[12px] leading-relaxed ${
+                  className={`border-l-2 pl-2.5 text-[12px] leading-relaxed text-ink-2 ${
                     frame.banner.tone === 'warning'
-                      ? 'border-[#F3D8A8] bg-[#FDF5E6] text-[#78350F] dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200'
+                      ? 'border-l-warn'
                       : frame.banner.tone === 'error'
-                      ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200'
+                      ? 'border-l-bad'
                       : frame.banner.tone === 'success'
-                      ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#14532D] dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200'
-                      : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A] dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-200'
+                      ? 'border-l-ok'
+                      : 'border-l-accent'
                   }`}
                 >
                   {frame.banner.title && (
-                    <span className="mr-1.5 font-bold">{frame.banner.title}：</span>
+                    <span
+                      className={`mr-1 font-semibold ${
+                        frame.banner.tone === 'warning'
+                          ? 'text-warn'
+                          : frame.banner.tone === 'error'
+                          ? 'text-bad'
+                          : frame.banner.tone === 'success'
+                          ? 'text-ok'
+                          : 'text-ink'
+                      }`}
+                    >
+                      {frame.banner.title}：
+                    </span>
                   )}
                   <span>{frame.banner.text}</span>
                 </div>
               )}
 
-              {(frame.badgeLabel || maxStep > 0) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {frame.badgeLabel && (
-                    <span className="inline-flex items-center rounded-full border border-[#93C5FD] bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                      {frame.badgeLabel}
-                    </span>
-                  )}
-                  <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#475569] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    第 {clampedStep + 1} / {totalFrames} 步
-                  </span>
-                </div>
-              )}
-
               <div>
-                <div className="text-[14.5px] font-bold text-[#0F172A] dark:text-slate-100">
-                  {frame.title}
-                </div>
-                <p className="mt-1.5 m-0 whitespace-pre-line text-[12.5px] leading-relaxed text-[#475569] dark:text-slate-300">
-                  {frame.detail || frame.caption}
-                </p>
+                {(frame.badgeLabel || maxStep > 0) && (
+                  <div className="mb-0.5 font-mono text-[11px] tabular-nums text-ink-3">
+                    {frame.badgeLabel ? `${frame.badgeLabel} · ` : ''}
+                    {clampedStep + 1}/{totalFrames}
+                  </div>
+                )}
+                <div className="text-[13.5px] font-semibold text-ink">{frame.title}</div>
+                {(frame.detail || frame.caption) && (
+                  <p className="m-0 mt-1 whitespace-pre-line text-[12.5px] leading-relaxed text-ink-2">
+                    {frame.detail || frame.caption}
+                  </p>
+                )}
               </div>
 
               {frame.comparison && (
                 <div
-                  className={`rounded-xl border px-3 py-2.5 text-[12px] ${
-                    frame.comparison.outcome === 'update'
-                      ? 'border-[#86EFAC] bg-[#F0FDF4] dark:border-emerald-800/70 dark:bg-emerald-950/35'
-                      : frame.comparison.outcome === 'reject'
-                      ? 'border-dashed border-[#FCA5A5] bg-[#FEF2F2] dark:border-rose-800/70 dark:bg-rose-950/35'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] dark:border-slate-700 dark:bg-[#0D1525]'
+                  className={`rounded border px-2.5 py-2 font-mono text-[11.5px] ${
+                    frame.comparison.outcome === 'reject'
+                      ? 'border-dashed border-bad/50'
+                      : 'border-line'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[11.5px] text-[#334155] dark:text-slate-200">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-ink-2">
                       {frame.comparison.candidateLabel || '候选值'}：
-                      <strong className="font-bold">{frame.comparison.candidateValue}</strong>
+                      <span className="font-semibold text-ink">{frame.comparison.candidateValue}</span>
                     </span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                      className={`text-[11px] font-semibold ${
                         frame.comparison.outcome === 'update'
-                          ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-emerald-900/70 dark:text-emerald-200'
+                          ? 'text-warn'
                           : frame.comparison.outcome === 'reject'
-                          ? 'bg-[#FEE2E2] text-[#B91C1C] dark:bg-rose-900/70 dark:text-rose-200'
-                          : 'bg-[#E2E8F0] text-[#475569] dark:bg-slate-800 dark:text-slate-300'
+                          ? 'text-bad'
+                          : 'text-ink-3'
                       }`}
                     >
                       {frame.comparison.outcomeText ||
@@ -734,46 +710,42 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                           : '不更新')}
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-[11.5px] text-[#64748B] dark:text-slate-400">
+                  <div className="mt-0.5 text-ink-3">
                     {frame.comparison.incumbentLabel || '当前暂定值'}：
-                    <span className="font-semibold text-[#334155] dark:text-slate-200">
-                      {frame.comparison.incumbentValue}
-                    </span>
+                    <span className="text-ink-2">{frame.comparison.incumbentValue}</span>
                   </div>
                   {frame.comparison.note && (
-                    <div className="mt-1 text-[11px] text-[#64748B] dark:text-slate-400">
-                      {frame.comparison.note}
-                    </div>
+                    <div className="mt-1 font-sans text-[11px] text-ink-3">{frame.comparison.note}</div>
                   )}
                 </div>
               )}
 
               {frame.scanItems && frame.scanItems.length > 0 && (
-                <div className="space-y-1.5 border-t border-[#EDF1F5] pt-2.5 dark:border-slate-800">
-                  {frame.scanTitle && (
-                    <div className="text-[11.5px] font-semibold text-[#64748B] dark:text-slate-400">
-                      {frame.scanTitle}
+                <div className="space-y-1.5 border-t border-line pt-2">
+                  {(frame.scanTitle || frame.scanSubtitle) && (
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                      {frame.scanTitle && <span className="text-ink-3">{frame.scanTitle}</span>}
+                      {frame.scanSubtitle && (
+                        <span className="font-medium text-ink-2">{frame.scanSubtitle}</span>
+                      )}
                     </div>
                   )}
-                  {frame.scanSubtitle && (
-                    <div className="text-[12.5px] font-bold text-[#1D4ED8] dark:text-sky-300">
-                      {frame.scanSubtitle}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1">
                     {frame.scanItems.map((item, idx) => (
                       <span
                         key={item.id || `${item.label}-${idx}`}
-                        className={`inline-flex items-center rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
                           item.state === 'active'
-                            ? 'border-[#F59E0B] bg-[#FFFBEB] text-[#B45309] dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200'
+                            ? 'border-warn text-warn'
                             : item.state === 'updated'
-                            ? 'border-[#10B981] bg-[#ECFDF5] text-[#047857] dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-200'
+                            ? 'border-warn/50 bg-warn/[0.06] text-warn'
                             : item.state === 'rejected'
-                            ? 'border-dashed border-[#EF4444] bg-[#FEF2F2] text-[#B91C1C] dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-200'
+                            ? 'border-dashed border-bad/60 text-bad'
                             : item.state === 'done'
-                            ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-300'
-                            : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] dark:border-slate-700 dark:bg-[#0D1525] dark:text-slate-300'
+                            ? 'border-line text-ok'
+                            : item.state === 'skipped'
+                            ? 'border-line text-ink-3'
+                            : 'border-line text-ink-2'
                         }`}
                       >
                         {item.label}
@@ -781,9 +753,7 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                     ))}
                   </div>
                   {frame.scanNote && (
-                    <p className="m-0 pt-0.5 text-[11.5px] leading-relaxed text-[#64748B] dark:text-slate-400">
-                      {frame.scanNote}
-                    </p>
+                    <p className="m-0 text-[11.5px] leading-relaxed text-ink-3">{frame.scanNote}</p>
                   )}
                 </div>
               )}
@@ -791,32 +761,29 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
               {frame.verdict && (
                 <div
                   data-testid="algo-viz-verdict"
-                  className={`mt-auto rounded-xl border px-3.5 py-2.5 text-[12px] leading-relaxed ${
-                    frame.verdict.status === 'ok'
-                      ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#14532D] dark:border-emerald-800/80 dark:bg-emerald-950/40 dark:text-emerald-200'
-                      : 'border-[#FCA5A5] bg-[#FEF2F2] text-[#7F1D1D] dark:border-rose-800/80 dark:bg-rose-950/40 dark:text-rose-200'
+                  className={`mt-auto border-l-2 pl-2.5 text-[12px] leading-relaxed ${
+                    frame.verdict.status === 'ok' ? 'border-l-ok' : 'border-l-bad'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 font-bold">
-                    {frame.verdict.status === 'ok' ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A] dark:text-emerald-400" />
-                    ) : (
-                      <XCircle className="h-4 w-4 shrink-0 text-[#DC2626] dark:text-rose-400" />
-                    )}
-                    <span>{frame.verdict.title}</span>
+                  <div
+                    className={`font-semibold ${
+                      frame.verdict.status === 'ok' ? 'text-ok' : 'text-bad'
+                    }`}
+                  >
+                    {frame.verdict.title}
                   </div>
                   {frame.verdict.computed && (
-                    <div className="mt-1 font-mono text-[11.5px]">
+                    <div className="mt-0.5 font-mono text-[11.5px] text-ink-2">
                       {frame.verdict.computedLabel || '本算法输出'}：{frame.verdict.computed}
                     </div>
                   )}
                   {frame.verdict.expected && (
-                    <div className="mt-0.5 font-mono text-[11.5px]">
+                    <div className="font-mono text-[11.5px] text-ink-2">
                       {frame.verdict.expectedLabel || '正确结果'}：{frame.verdict.expected}
                     </div>
                   )}
                   {frame.verdict.note && (
-                    <div className="mt-1 text-[11.5px] opacity-85">{frame.verdict.note}</div>
+                    <div className="mt-0.5 text-[11.5px] text-ink-3">{frame.verdict.note}</div>
                   )}
                 </div>
               )}
@@ -825,24 +792,17 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
         )}
       </div>
 
-      {/* Row 5: Cumulative Hand-Calculation / Milestone Table (手算表) */}
+      {/* Hand-calculation table: plain rows under a hairline */}
       {compiled.milestones.length > 0 && (
-        <div
-          data-testid="algo-viz-milestones"
-          className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-[#111B2E]"
-        >
-          <div className="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-            <span className="text-[13px] font-bold text-[#0F172A] dark:text-slate-100">
-              {compiled.milestoneTitle}
-            </span>
+        <div data-testid="algo-viz-milestones" className="border-t border-line px-4 py-3">
+          <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-[12.5px] font-semibold text-ink">{compiled.milestoneTitle}</span>
             {compiled.milestoneSubtitle && (
-              <span className="text-[11.5px] text-[#64748B] dark:text-slate-400">
-                {compiled.milestoneSubtitle}
-              </span>
+              <span className="text-[11.5px] text-ink-3">{compiled.milestoneSubtitle}</span>
             )}
           </div>
 
-          <div className="divide-y divide-[#EDF1F5] dark:divide-slate-800/80">
+          <div className="divide-y divide-line">
             {compiled.milestones.map((m) => {
               const snap = compiled.milestoneSnapshots[m.id];
               const reached = Boolean(snap && clampedStep >= snap.capturedAtStep);
@@ -859,21 +819,13 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                     }
                   }}
                   title={snap ? `点击跳转到第 ${snap.capturedAtStep} 步` : undefined}
-                  className={`flex flex-wrap items-center justify-between gap-3 py-2 text-[12px] transition ${
-                    snap ? 'cursor-pointer hover:bg-[#F8FAFC] dark:hover:bg-slate-800/40' : ''
-                  } ${
-                    justCaptured
-                      ? '-mx-2 rounded-lg bg-[#F0F9FF]/90 px-2 dark:bg-sky-950/35'
-                      : ''
-                  }`}
+                  className={`-mx-2 flex flex-wrap items-center justify-between gap-3 px-2 py-1.5 text-[12px] transition-colors ${
+                    snap ? 'cursor-pointer hover:bg-panel' : ''
+                  } ${justCaptured ? 'bg-panel' : ''}`}
                 >
                   <span
-                    className={`min-w-[200px] shrink-0 font-medium ${
-                      justCaptured
-                        ? 'font-semibold text-[#0369A1] dark:text-sky-300'
-                        : reached
-                        ? 'text-[#1E293B] dark:text-slate-200'
-                        : 'text-[#64748B] dark:text-slate-400'
+                    className={`min-w-[200px] shrink-0 ${
+                      justCaptured ? 'font-medium text-ink' : reached ? 'text-ink-2' : 'text-ink-3'
                     }`}
                   >
                     {m.label}
@@ -881,9 +833,7 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
 
                   <div className="min-w-0 flex-1 overflow-x-auto">
                     {!reached || !snap ? (
-                      <span className="text-[11.5px] text-[#94A3B8] dark:text-slate-500">
-                        — 尚未到达 —
-                      </span>
+                      <span className="text-[11.5px] text-ink-3">—</span>
                     ) : snap.values && snap.values.length > 0 ? (
                       <div className="inline-flex items-center gap-1">
                         {snap.values.map((v, vIdx) => {
@@ -893,31 +843,27 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
                           return (
                             <div
                               key={vIdx}
-                              className={`inline-flex min-w-[30px] flex-col items-center rounded-md border px-1.5 py-0.5 font-mono leading-tight ${
+                              className={`inline-flex min-w-[28px] flex-col items-center rounded-sm border px-1.5 py-0.5 font-mono leading-tight ${
                                 isChanged
-                                  ? 'border-[#FDBA74] bg-[#FFF7ED] text-[#C2410C] dark:border-orange-600/80 dark:bg-orange-950/50 dark:text-orange-200'
-                                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] dark:border-slate-700 dark:bg-[#0D1525] dark:text-slate-200'
+                                  ? 'border-warn/60 text-warn'
+                                  : 'border-line text-ink'
                               }`}
                             >
                               {headerVal !== undefined && (
-                                <span className="text-[9px] text-[#94A3B8] dark:text-slate-500">
-                                  {headerVal}
-                                </span>
+                                <span className="text-[9px] text-ink-3">{headerVal}</span>
                               )}
-                              <span className="text-[11.5px] font-bold">
+                              <span className="text-[11.5px] font-medium">
                                 {v === null || v === undefined ? '·' : String(v)}
                               </span>
                               {showSub && subVal !== undefined && subVal !== null && (
-                                <span className="text-[9px] text-[#94A3B8] dark:text-slate-500">
-                                  {String(subVal)}
-                                </span>
+                                <span className="text-[9px] text-ink-3">{String(subVal)}</span>
                               )}
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <span className="font-mono text-[11.5px] text-[#334155] dark:text-slate-200">
+                      <span className="font-mono text-[11.5px] text-ink-2">
                         {snap.summary || '已完成'}
                       </span>
                     )}
@@ -929,9 +875,9 @@ const AlgoVizSurface: React.FC<AlgoVizInnerProps> = ({
         </div>
       )}
 
-      {/* Row 6: Semantic Color Legend (hidden when embedded with legendNote inside left card) */}
+      {/* Legend: one muted line at the bottom */}
       {!compiled.legendNote && compiled.legend.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-0.5 text-[11.5px] text-[#64748B] dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-[11.5px] text-ink-3">
           {compiled.legend.map((item, idx) => (
             <span key={`${item.state}-${idx}`} className="inline-flex items-center gap-1.5">
               <LegendSwatch state={item.state} shape={item.shape} />
@@ -1041,14 +987,14 @@ export const AlgoVizBlock: React.FC<AlgoVizBlockProps> = React.memo(({ source, i
 
   if (!parsed.ok || !activeCompiled) {
     return (
-      <div className="not-prose my-4 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+      <div className="not-prose my-4 rounded-md border border-warn/40 bg-panel p-3.5 text-xs text-warn">
         <div className="flex items-center gap-2 font-semibold">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>交互演示解析失败：{!parsed.ok ? parsed.error : '缺少可用演示视图'}</span>
         </div>
         <details className="mt-2">
           <summary className="cursor-pointer text-[11px] opacity-80">查看原始定义</summary>
-          <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-white/80 p-2.5 font-mono text-[11px] text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
+          <pre className="mt-2 max-h-56 overflow-auto rounded bg-paper p-2.5 font-mono text-[11px] text-ink-2">
             {source}
           </pre>
         </details>
@@ -1092,11 +1038,11 @@ export const AlgoVizBlock: React.FC<AlgoVizBlockProps> = React.memo(({ source, i
             role="dialog"
             aria-modal="true"
             aria-label={parsed.data.title}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-solid/50 p-4"
             onClick={() => setIsFullscreen(false)}
           >
             <div
-              className="h-[90vh] w-[94vw] max-w-[1440px] overflow-hidden rounded-2xl shadow-2xl"
+              className="h-[90vh] w-[94vw] max-w-[1440px] overflow-hidden rounded-md"
               onClick={(e) => e.stopPropagation()}
             >
               <AlgoVizSurface

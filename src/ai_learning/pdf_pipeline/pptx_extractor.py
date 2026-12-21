@@ -6,8 +6,10 @@ import hashlib
 import io
 import json
 import logging
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,10 +51,18 @@ MIN_PPTX_IMAGE_WIDTH = 100
 MIN_PPTX_IMAGE_HEIGHT = 70
 
 
+def _safe_shape_type(shape: Any) -> Any:
+    """Safely read `shape.shape_type`, returning None for unrecognized python-pptx shapes."""
+    try:
+        return shape.shape_type
+    except (AttributeError, NotImplementedError):
+        return None
+
+
 def _iter_shapes(shapes: Any) -> Iterator[Any]:
     """Yield leaf shapes recursively so grouped shapes are extracted cleanly."""
     for shape in shapes:
-        if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP and hasattr(shape, "shapes"):
+        if _safe_shape_type(shape) == MSO_SHAPE_TYPE.GROUP and hasattr(shape, "shapes"):
             yield from _iter_shapes(shape.shapes)
         else:
             yield shape
@@ -136,7 +146,13 @@ def _extract_slide_structure(slide: Any) -> tuple[str, str, list[bytes], int]:
             if bullet_lines:
                 sections.append("\n".join(bullet_lines))
 
-        if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.PICTURE or hasattr(shape, "image"):
+        is_picture = _safe_shape_type(shape) == MSO_SHAPE_TYPE.PICTURE
+        if not is_picture:
+            try:
+                is_picture = hasattr(shape, "image")
+            except Exception:
+                is_picture = False
+        if is_picture:
             try:
                 img_obj = shape.image
                 blob = img_obj.blob
@@ -195,12 +211,66 @@ def _save_slide_images(
     return saved
 
 
+_MACOS_CJK_FONTCONFIG_TEMPLATE = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>/System/Library/Fonts</dir>
+  <dir>/System/Library/Fonts/Supplemental</dir>
+  <dir>/System/Library/AssetsV2/com_apple_MobileAsset_Font8</dir>
+  <dir>/System/Library/AssetsV2/com_apple_MobileAsset_Font7</dir>
+  <dir>/Library/Fonts</dir>
+  <dir>~/Library/Fonts</dir>
+  <dir prefix="xdg">fonts</dir>
+  <cachedir>{cache_dir}</cachedir>
+
+  <alias><family>微软雅黑</family><prefer><family>PingFang SC</family><family>Source Han Sans SC</family><family>Heiti SC</family><family>STHeiti</family></prefer></alias>
+  <alias><family>Microsoft YaHei</family><prefer><family>PingFang SC</family><family>Source Han Sans SC</family><family>Heiti SC</family><family>STHeiti</family></prefer></alias>
+  <alias><family>Microsoft YaHei UI</family><prefer><family>PingFang SC</family><family>Source Han Sans SC</family><family>Heiti SC</family></prefer></alias>
+  <alias><family>等线</family><prefer><family>PingFang SC</family><family>Heiti SC</family><family>STHeiti</family></prefer></alias>
+  <alias><family>DengXian</family><prefer><family>PingFang SC</family><family>Heiti SC</family><family>STHeiti</family></prefer></alias>
+  <alias><family>黑体</family><prefer><family>Heiti SC</family><family>STHeiti</family><family>PingFang SC</family></prefer></alias>
+  <alias><family>SimHei</family><prefer><family>Heiti SC</family><family>STHeiti</family><family>PingFang SC</family></prefer></alias>
+  <alias><family>宋体</family><prefer><family>Songti SC</family><family>STSong</family><family>Source Han Serif CN</family><family>PingFang SC</family></prefer></alias>
+  <alias><family>SimSun</family><prefer><family>Songti SC</family><family>STSong</family><family>Source Han Serif CN</family><family>PingFang SC</family></prefer></alias>
+  <alias><family>新宋体</family><prefer><family>Songti SC</family><family>STSong</family><family>Source Han Serif CN</family></prefer></alias>
+  <alias><family>NSimSun</family><prefer><family>Songti SC</family><family>STSong</family><family>Source Han Serif CN</family></prefer></alias>
+  <alias><family>楷体</family><prefer><family>Kaiti SC</family><family>STKaiti</family><family>Songti SC</family></prefer></alias>
+  <alias><family>KaiTi</family><prefer><family>Kaiti SC</family><family>STKaiti</family><family>Songti SC</family></prefer></alias>
+  <alias><family>楷体_GB2312</family><prefer><family>Kaiti SC</family><family>STKaiti</family><family>Songti SC</family></prefer></alias>
+  <alias><family>仿宋</family><prefer><family>STFangsong</family><family>Songti SC</family></prefer></alias>
+  <alias><family>FangSong</family><prefer><family>STFangsong</family><family>Songti SC</family></prefer></alias>
+  <alias><family>仿宋_GB2312</family><prefer><family>STFangsong</family><family>Songti SC</family></prefer></alias>
+  <alias><family>sans-serif</family><prefer><family>PingFang SC</family><family>Heiti SC</family><family>Arial</family></prefer></alias>
+  <alias><family>serif</family><prefer><family>Songti SC</family><family>Source Han Serif CN</family><family>Times New Roman</family></prefer></alias>
+</fontconfig>
+"""
+
+
+def _build_soffice_env(tmp_dir: Path) -> dict[str, str]:
+    """Build subprocess environment ensuring LibreOffice sees macOS system CJK fonts."""
+    env = os.environ.copy()
+    if sys.platform == "darwin" and not env.get("FONTCONFIG_FILE"):
+        cache_dir = Path(tempfile.gettempdir()) / "ai_learning_fontconfig_cache"
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            cache_dir = tmp_dir / "fc_cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        fc_path = tmp_dir / "fonts.conf"
+        fc_path.write_text(
+            _MACOS_CJK_FONTCONFIG_TEMPLATE.format(cache_dir=cache_dir.as_posix()),
+            encoding="utf-8",
+        )
+        env["FONTCONFIG_FILE"] = str(fc_path)
+    return env
+
+
 def _render_pptx_pages_via_soffice(
     pptx_path: Path,
     pages_dir: Path,
     slide_count: int,
     render_dpi: int = 160,
-    timeout_seconds: int = 45,
+    timeout_seconds: int = 90,
 ) -> dict[int, str]:
     """Optionally convert `.pptx` -> PDF via LibreOffice (`soffice`) and render PNGs with PyMuPDF.
 
@@ -214,6 +284,7 @@ def _render_pptx_pages_via_soffice(
     try:
         with tempfile.TemporaryDirectory(prefix="study_pptx_") as tmp_dir_str:
             tmp_dir = Path(tmp_dir_str)
+            soffice_env = _build_soffice_env(tmp_dir)
             proc = subprocess.run(
                 [
                     soffice_bin,
@@ -228,6 +299,7 @@ def _render_pptx_pages_via_soffice(
                 text=True,
                 check=False,
                 timeout=timeout_seconds,
+                env=soffice_env,
             )
             if proc.returncode != 0:
                 logger.warning(

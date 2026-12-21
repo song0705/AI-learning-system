@@ -14,11 +14,11 @@ export const MatrixView: React.FC<MatrixViewProps> = ({ structure, showSub }) =>
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-[12.5px] font-bold text-[#0F172A] dark:text-slate-100">
+        <span className="font-mono text-[12.5px] font-semibold text-ink">
           {structure.label}
         </span>
         {structure.description && (
-          <span className="text-[11.5px] text-[#64748B] dark:text-slate-400">
+          <span className="text-[11.5px] text-ink-3">
             {structure.description}
           </span>
         )}
@@ -35,8 +35,8 @@ export const MatrixView: React.FC<MatrixViewProps> = ({ structure, showSub }) =>
                     key={cIdx}
                     className={`px-2 py-0.5 text-[11px] font-semibold ${
                       structure.highlightCol === cIdx
-                        ? 'text-[#0284C7] dark:text-sky-400'
-                        : 'text-[#64748B] dark:text-slate-400'
+                        ? 'text-accent'
+                        : 'text-ink-3'
                     }`}
                   >
                     {col}
@@ -52,8 +52,8 @@ export const MatrixView: React.FC<MatrixViewProps> = ({ structure, showSub }) =>
                   <th
                     className={`pr-1.5 text-right text-[11px] font-semibold ${
                       structure.highlightRow === rIdx
-                        ? 'text-[#0284C7] dark:text-sky-400'
-                        : 'text-[#64748B] dark:text-slate-400'
+                        ? 'text-accent'
+                        : 'text-ink-3'
                     }`}
                   >
                     {structure.rowHeaders?.[rIdx] ?? rIdx}
@@ -69,11 +69,11 @@ export const MatrixView: React.FC<MatrixViewProps> = ({ structure, showSub }) =>
                   return (
                     <td key={cIdx} className="p-0">
                       <div
-                        className={`flex min-h-[38px] min-w-[40px] flex-col items-center justify-center rounded-lg border px-2 py-1 transition-all duration-150 ${getCellToneClass(
+                        className={`flex min-h-[38px] min-w-[40px] flex-col items-center justify-center rounded border px-2 py-1 transition-all duration-150 ${getCellToneClass(
                           cell.state
                         )}`}
                       >
-                        <span className="text-[12.5px] font-bold leading-none">{val}</span>
+                        <span className="text-[12.5px] font-semibold leading-none">{val}</span>
                         {hasSub && (
                           <span className="mt-0.5 text-[9.5px] leading-none opacity-70">
                             {cell.sub}

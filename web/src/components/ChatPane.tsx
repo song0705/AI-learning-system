@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRightToLine,
@@ -449,7 +449,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   }));
   const prefillPlanNode = (node: { id: string; title: string }) => {
     patchDraft({ input: formatPlanNodeFocusMessage(node) });
-    window.requestAnimationFrame(() => textareaRef.current?.focus());
+    window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
   const [previews, setPreviews] = useState<string[]>([]);
   useEffect(() => {
@@ -500,16 +500,85 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const historyButtonRef = useRef<HTMLButtonElement>(null);
   const chatBodyRef = useRef<HTMLDivElement>(null);
   const refPickerRef = useRef<HTMLDivElement | null>(null);
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const autoScrollUntilRef = useRef(0);
+  const prevMsgCountRef = useRef(messages.length);
+  const prevThreadIdRef = useRef(activeThreadId);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const handleFeedScroll = useCallback(() => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    const distanceToBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+    const nearBottom = distanceToBottom <= 72;
+    if (nearBottom) {
+      autoScrollUntilRef.current = 0;
+      stickToBottomRef.current = true;
+      setShowJumpToBottom(false);
+      return;
+    }
+    if (Date.now() < autoScrollUntilRef.current) return;
+    stickToBottomRef.current = false;
+    const canScroll = feed.scrollHeight > feed.clientHeight + 120;
+    setShowJumpToBottom(canScroll);
+  }, []);
+
+  const jumpFeedToBottom = useCallback(() => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    stickToBottomRef.current = true;
+    autoScrollUntilRef.current = Date.now() + 900;
+    setShowJumpToBottom(false);
+    feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+  }, []);
+
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, streamingText, liveTrace?.toolEvents.length]);
+    const feed = feedRef.current;
+    if (!feed) return;
+    const threadChanged = prevThreadIdRef.current !== activeThreadId;
+    if (threadChanged) {
+      prevThreadIdRef.current = activeThreadId;
+      prevMsgCountRef.current = messages.length;
+      stickToBottomRef.current = true;
+      autoScrollUntilRef.current = 0;
+      setShowJumpToBottom(false);
+      // Instant jump when opening another thread (avoid slow 20000px smooth scroll)
+      feed.scrollTop = feed.scrollHeight;
+      return;
+    }
+    const msgAdded = messages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+    if (msgAdded) {
+      stickToBottomRef.current = true;
+      if (feed.scrollHeight - feed.scrollTop - feed.clientHeight > 1600) {
+        autoScrollUntilRef.current = 0;
+        feed.scrollTop = feed.scrollHeight;
+      } else {
+        autoScrollUntilRef.current = Date.now() + 700;
+        feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+      }
+      setShowJumpToBottom(false);
+      return;
+    }
+    if (!stickToBottomRef.current) return;
+    // Instant scroll during rapid streaming tokens avoids smooth-scroll stutter
+    feed.scrollTop = feed.scrollHeight;
+  }, [activeThreadId, messages.length, streamingText, liveTrace?.toolEvents.length]);
+
+  // Auto-grow composer textarea smoothly between 2 rows and 160px
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    const nextH = Math.min(160, Math.max(44, ta.scrollHeight));
+    ta.style.height = `${nextH}px`;
+  }, [input, draftKey]);
 
   useEffect(() => {
     if (selectedText && textareaRef.current) {
-      textareaRef.current.focus();
+      textareaRef.current.focus({ preventScroll: true });
     }
   }, [selectedText]);
 
@@ -538,7 +607,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   // Global Cmd/Ctrl+K shortcut focus hook
   useEffect(() => {
     const focusInput = () => {
-      textareaRef.current?.focus();
+      textareaRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener('study:focus-chat-input', focusInput);
     return () => window.removeEventListener('study:focus-chat-input', focusInput);
@@ -668,7 +737,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && (historyOverlay || paneRef.current?.contains(e.target as Node))) {
         setHistoryOpen(false);
-        historyButtonRef.current?.focus();
+        historyButtonRef.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('keydown', closeOnEscape);
@@ -1133,7 +1202,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       error: '',
     });
     onClearSelectedText();
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
 
   const handleSocraticSelection = async () => {
@@ -1148,7 +1217,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       void handleSubmit();
     }
@@ -1179,7 +1248,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     <section
       ref={paneRef}
       style={style}
-      className="relative flex h-full min-w-[320px] flex-1 overflow-hidden bg-panel"
+      className="relative flex h-full min-w-[320px] flex-1 overflow-clip bg-panel"
     >
       {historyOpen && (
         <ThreadHistory
@@ -1194,7 +1263,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           onDeleteThread={onDeleteThread}
         />
       )}
-      <div ref={chatBodyRef} className="relative flex min-w-0 flex-1 flex-col">
+      <div ref={chatBodyRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip">
       <header className="relative flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3">
         <div className="flex min-w-[60px] flex-1 items-center gap-1 overflow-hidden">
           <button
@@ -1318,14 +1387,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     void onChangeThreadMode('practice');
                   }
                   patchDraft({ input: formatRetestPrompt(concept, errorType) });
-                  requestAnimationFrame(() => textareaRef.current?.focus());
+                  requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
                 }}
                 onStudyConcept={(concept) => {
                   if (threadMode !== 'teach') {
                     void onChangeThreadMode('teach');
                   }
                   patchDraft({ input: formatConceptStudyPrompt(concept) });
-                  requestAnimationFrame(() => textareaRef.current?.focus());
+                  requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
                 }}
               />
             )}
@@ -1726,7 +1795,14 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       {/* Message Feed / Always-Ready Welcome State */}
-      <div className="flex-1 overflow-y-auto bg-paper px-5 py-5">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        onWheel={(e) => {
+          if (e.deltaY < 0) autoScrollUntilRef.current = 0;
+        }}
+        className="relative min-h-0 flex-1 overflow-y-auto bg-paper px-5 py-5"
+      >
         {isLoadingThread && messages.length === 0 && !isStreaming ? (
           <div className="flex h-full items-center justify-center text-xs text-ink-3">
             <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin text-ink-3" />
@@ -1892,6 +1968,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                             </div>
                           )
                         ) : null}
+
+                        {msg.stopped && hasContent && !hasError && (
+                          <div
+                            data-testid="chat-stopped-note"
+                            className="mt-2 border-t border-dashed border-line pt-1.5 text-[11.5px] text-ink-3"
+                          >
+                            已停止生成，以上为部分回答。可发送「继续」接着写。
+                          </div>
+                        )}
 
                         {hasError && (
                           <div
@@ -2160,13 +2245,25 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   </div>
                 );
               })()}
-            <div ref={scrollEndRef} />
+            <div aria-hidden="true" />
           </div>
         )}
       </div>
 
       {/* Clean Unified ChatGPT-Style Bottom Composer */}
-      <div className="shrink-0 border-t border-line bg-panel px-3.5 py-2.5">
+      <div className="relative shrink-0 border-t border-line bg-panel px-3.5 py-2.5">
+        {showJumpToBottom && (
+          <button
+            type="button"
+            data-testid="chat-jump-bottom"
+            onClick={jumpFeedToBottom}
+            aria-label="滚动到最新消息"
+            className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-line-strong bg-panel/95 px-2.5 py-1 text-[11px] font-medium text-ink-2 shadow-pop backdrop-blur-sm transition hover:border-accent hover:text-accent"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span>{isStreaming ? '跟随最新输出' : '回到底部'}</span>
+          </button>
+        )}
         <div className={`mx-auto ${isMaximized ? 'max-w-3xl' : 'max-w-2xl'}`}>
           {/* Selected text quote bar */}
           {selectedText && (
@@ -2251,7 +2348,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     patchDraft({
                       input: input.trim() ? `${textToEdit}\n${input}` : textToEdit,
                     });
-                    requestAnimationFrame(() => textareaRef.current?.focus());
+                    requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-line/80 bg-panel px-2 py-0.5 text-[11px] font-medium text-warn hover:bg-muted"
                 >
@@ -2360,7 +2457,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               onChange={(e) => patchDraft({ input: e.target.value })}
               onKeyDown={handleKeyDown}
               placeholder={composerPlaceholder}
-              className="max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
+              className="max-h-40 w-full resize-none overflow-y-auto bg-transparent text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none"
             />
 
             {/* Unified Bottom Action Bar: Image + Compact Scope Chips + Suggestion Menu + Send/Stop */}

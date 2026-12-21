@@ -5,7 +5,7 @@ import type {
   TreeNode,
   TreeStructure,
 } from '../../utils/algoViz/types';
-import { getSvgEdgeStyle, getSvgNodePalette } from './theme';
+import { getSvgEdgeStyle, getSvgNodePalette, getVizInk } from './theme';
 
 interface PositionedNode {
   node: TreeNode;
@@ -160,19 +160,19 @@ export const TreeView: React.FC<{
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-[12.5px] font-bold text-[#0F172A] dark:text-slate-100">
+        <span className="font-mono text-[12.5px] font-semibold text-ink">
           {structure.label}
         </span>
         {structure.description && (
-          <span className="text-[11.5px] text-[#64748B] dark:text-slate-400">
+          <span className="text-[11.5px] text-ink-3">
             {structure.description}
           </span>
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-2 dark:border-slate-800 dark:bg-[#0D1525]">
+      <div className="overflow-x-auto rounded-md border border-line bg-panel p-2">
         {structure.nodes.length === 0 ? (
-          <div className="flex h-24 items-center justify-center text-xs text-[#94A3B8] dark:text-slate-500">
+          <div className="flex h-24 items-center justify-center text-xs text-ink-3">
             （空树）
           </div>
         ) : (
@@ -211,7 +211,7 @@ export const TreeView: React.FC<{
                         width={22}
                         height={18}
                         rx={5}
-                        fill={isDark ? '#111B2E' : '#FFFFFF'}
+                        fill={getVizInk(isDark).panel}
                         stroke={edgeStyle.stroke}
                         strokeWidth={1}
                       />
@@ -222,7 +222,7 @@ export const TreeView: React.FC<{
                         fontSize={11}
                         fontWeight={700}
                         fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                        fill={isDark ? '#E2E8F0' : '#334155'}
+                        fill={getVizInk(isDark).ink2}
                       >
                         {node.edgeLabel}
                       </text>
@@ -248,8 +248,8 @@ export const TreeView: React.FC<{
                         width={Math.max(32, node.pointer.length * 9 + 16)}
                         height={16}
                         rx={4}
-                        fill={isDark ? '#0C4A6E' : '#E0F2FE'}
-                        stroke={isDark ? '#38BDF8' : '#7DD3FC'}
+                        fill={getVizInk(isDark).panel}
+                        stroke={getVizInk(isDark).accent}
                         strokeWidth={1}
                       />
                       <text
@@ -259,7 +259,7 @@ export const TreeView: React.FC<{
                         fontSize={10}
                         fontWeight={700}
                         fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                        fill={isDark ? '#BAE6FD' : '#0369A1'}
+                        fill={getVizInk(isDark).accent}
                       >
                         {node.pointer}
                       </text>
@@ -475,19 +475,19 @@ export const GraphView: React.FC<{
       {(structure.label || structure.description) && (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           {structure.label && (
-            <span className="font-mono text-[12.5px] font-bold text-[#0F172A] dark:text-slate-100">
+            <span className="font-mono text-[12.5px] font-semibold text-ink">
               {structure.label}
             </span>
           )}
           {structure.description && (
-            <span className="text-[11.5px] text-[#64748B] dark:text-slate-400">
+            <span className="text-[11.5px] text-ink-3">
               {structure.description}
             </span>
           )}
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-2.5 dark:border-slate-800 dark:bg-[#0D1525]">
+      <div className="overflow-x-auto rounded-md border border-line bg-panel p-2.5">
         <svg
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           style={{
@@ -586,26 +586,10 @@ export const GraphView: React.FC<{
                       y={-badgeH / 2}
                       width={badgeW}
                       height={badgeH}
-                      rx={11}
-                      fill={
-                        edgeStateKey === 'rejected'
-                          ? isDark
-                            ? '#450A0A'
-                            : '#FEF2F2'
-                          : edgeStateKey === 'write' || edgeStateKey === 'done'
-                          ? isDark
-                            ? '#064E3B'
-                            : '#ECFDF5'
-                          : isDark
-                          ? '#111B2E'
-                          : '#FFFFFF'
-                      }
+                      rx={3}
+                      fill={getVizInk(isDark).panel}
                       stroke={
-                        edgeStateKey === 'default'
-                          ? isDark
-                            ? '#334155'
-                            : '#CBD5E1'
-                          : edgeStyle.stroke
+                        edgeStateKey === 'default' ? getVizInk(isDark).line : edgeStyle.stroke
                       }
                       strokeWidth={edgeStateKey === 'default' ? 1.1 : 1.5}
                       strokeDasharray={edgeStateKey === 'rejected' ? '3 2' : undefined}
@@ -618,11 +602,7 @@ export const GraphView: React.FC<{
                       fontWeight={700}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       fill={
-                        edgeStateKey === 'default'
-                          ? isDark
-                            ? '#E2E8F0'
-                            : '#0F172A'
-                          : edgeStyle.stroke
+                        edgeStateKey === 'default' ? getVizInk(isDark).ink2 : edgeStyle.stroke
                       }
                     >
                       {weightText}
@@ -644,10 +624,6 @@ export const GraphView: React.FC<{
               node.sub !== undefined &&
               node.sub !== null &&
               node.sub !== '';
-            const showRing =
-              node.state === 'write' ||
-              node.state === 'rejected' ||
-              node.state === 'active';
             const valueText =
               node.value !== undefined && node.value !== null ? String(node.value) : '∞';
             const metaText =
@@ -663,8 +639,8 @@ export const GraphView: React.FC<{
                       width={Math.max(28, node.pointer.length * 9 + 14)}
                       height={16}
                       rx={4}
-                      fill={isDark ? '#0C4A6E' : '#E0F2FE'}
-                      stroke={isDark ? '#38BDF8' : '#7DD3FC'}
+                      fill={getVizInk(isDark).panel}
+                      stroke={getVizInk(isDark).accent}
                       strokeWidth={1}
                     />
                     <text
@@ -674,24 +650,11 @@ export const GraphView: React.FC<{
                       fontSize={10}
                       fontWeight={700}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fill={isDark ? '#BAE6FD' : '#0369A1'}
+                      fill={getVizInk(isDark).accent}
                     >
                       {node.pointer}
                     </text>
                   </g>
-                )}
-
-                {showRing && (
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={nodeR + 4.5}
-                    fill="none"
-                    stroke={pal.stroke}
-                    strokeOpacity={0.28}
-                    strokeWidth={3}
-                    strokeDasharray={node.state === 'rejected' ? '5 3' : undefined}
-                  />
                 )}
 
                 <circle
@@ -700,7 +663,7 @@ export const GraphView: React.FC<{
                   r={nodeR}
                   fill={pal.fill}
                   stroke={pal.stroke}
-                  strokeWidth={2.4}
+                  strokeWidth={1.6}
                   strokeDasharray={pal.dash}
                 />
 
@@ -711,7 +674,7 @@ export const GraphView: React.FC<{
                       y={pt.y - (metaText ? 12 : 7)}
                       textAnchor="middle"
                       fontSize={12.5}
-                      fontWeight={800}
+                      fontWeight={600}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       fill={pal.text}
                     >

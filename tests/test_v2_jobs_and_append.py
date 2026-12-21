@@ -661,3 +661,70 @@ def test_cancel_queued_job_via_api(
         assert final[first_id]["status"] == "completed"
         assert final[second_id]["status"] == "cancelled"
         assert call_count["n"] == 1
+
+
+def test_cancel_parsing_job_frees_worker_for_queued_jobs(
+    isolated_env: Path,
+    synthetic_pptx: Path,
+    short_single_chapter_pdf: Path,
+    fake_obsidian_vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling a job mid-parse must abort its thread so the next queued job starts right away
+    (previously a cancelled 387-page PDF kept the single worker busy and later jobs sat in 排队)."""
+    queue_mod = importlib.import_module("ai_learning.jobs.queue")
+    real_extract = queue_mod.extract_book
+
+    first_parsing = threading.Event()
+    created_dirs: list[Path] = []
+    call_count = {"n": 0}
+
+    def _slow_then_real(*args: Any, **kwargs: Any):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            cb = kwargs["progress_cb"]
+            half_dir = Path(kwargs["books_dir"]) / "half-written-book"
+            (half_dir / "pages").mkdir(parents=True, exist_ok=True)
+            created_dirs.append(half_dir)
+            for page in range(1, 400):
+                cb(page, 399, f"解析第 {page}/399 页")
+                first_parsing.set()
+                time.sleep(0.02)
+            raise AssertionError("cancelled parse kept running to the end")
+        return real_extract(*args, **kwargs)
+
+    monkeypatch.setattr(queue_mod, "extract_book", _slow_then_real)
+
+    with TestClient(create_app()) as client:
+        assert client.post(
+            "/api/obsidian/connect",
+            json={"vault_path": str(fake_obsidian_vault), "subdir": "AI复习笔记"},
+        ).status_code == 200
+
+        with synthetic_pptx.open("rb") as f1, short_single_chapter_pdf.open("rb") as f2:
+            batch_resp = client.post(
+                "/api/books/upload-batch",
+                files=[
+                    ("files", ("huge.pptx", f1, "application/octet-stream")),
+                    ("files", ("next.pdf", f2, "application/pdf")),
+                ],
+                data={
+                    "subject": "数据库系统",
+                    "ocr_mode": "off",
+                    "render_pages": "false",
+                    "auto_generate": "false",
+                },
+            )
+        assert batch_resp.status_code == 202
+        first_id, second_id = (j["job_id"] for j in batch_resp.json()["jobs"])
+
+        assert first_parsing.wait(timeout=5.0)
+        assert client.post(f"/api/jobs/{first_id}/cancel").json()["cancelled"] is True
+
+        started = time.monotonic()
+        final = _poll_jobs_until_terminal(client, [first_id, second_id])
+        assert final[first_id]["status"] == "cancelled"
+        assert final[second_id]["status"] == "completed", final[second_id]
+        assert time.monotonic() - started < 6.0
+        # Half-written folder from the aborted parse is cleaned up
+        assert created_dirs and not created_dirs[0].exists()

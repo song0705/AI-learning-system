@@ -167,8 +167,14 @@ SOURCE_KIND_LABELS: dict[str, str] = {
     "textbook": "整本教材（多章节）",
 }
 
-_WRITING_QUALITY_RULE = TEACHING_RULE
-_WRITING_QUALITY_COMPACT = TEACHING_RULE
+_WORKBENCH_SAFETY_GUARD = (
+    "**严禁修改工作台自身源码**：你在工作台内只负责读写 Obsidian 笔记目录与阅读 `data/books/` 资料，"
+    "禁止修改本仓库的 `src/`、`web/`、`tests/`、`.agents/` 代码或配置文件（改动 `src/` 会立刻触发后端热重载并掐断当前对话流导致前端报 network error）；"
+    "若发现工作台本身存在 Bug，仅在回复中向用户说明，绝不自行改动工作台源码。"
+)
+
+_WRITING_QUALITY_RULE = TEACHING_RULE + "\n" + _WORKBENCH_SAFETY_GUARD
+_WRITING_QUALITY_COMPACT = TEACHING_RULE + "\n" + _WORKBENCH_SAFETY_GUARD
 
 
 # ---------------------------------------------------------------------------
@@ -4123,6 +4129,7 @@ def _format_course_catalog_section(
             f"然后直接给出高质量回答或将笔记写入 {target_dir_hint} 下（遵循学科模板 `{tpl_path}`，知识点末尾紧接 `## 导航与延伸` / `## 个人批注与错题补充` 之前必须包含 `## 引用资料` 据实列出每份实际读取的资料 `《...》`、页码/Slide 范围及 `[[...]]` 笔记，跨多讲综合须逐一列明各讲及范围且绝不编造未读文件；保留 `mastery` 状态与文末 `## 个人批注与错题补充` 手写批注区；纯问答回复也在末尾附简明 **`引用资料`** 清单）。"
             "绝不要反问用户“请提供课程名或粘贴原文”！",
             "- **工具偏好提示**：上方已完整列出当前课程已有的 Obsidian 笔记与课件路径，请优先使用直接文件工具（`read_file` / `write_file` / `edit_file`）读取或写入目标文件，无需为确认目录内容而执行 `ls` 等外部终端命令。",
+            f"- {_WORKBENCH_SAFETY_GUARD}",
         ]
     )
     return lines

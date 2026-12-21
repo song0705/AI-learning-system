@@ -56,7 +56,7 @@ const LIGHT_THEME_VARIABLES = {
   clusterBkg: '#FAF9F6',
   clusterBorder: '#D5D2CA',
   edgeLabelBackground: '#FAF9F6',
-  fontSize: '15px',
+  fontSize: '14px',
   fontFamily: FONT_STACK,
 };
 
@@ -78,7 +78,7 @@ const DARK_THEME_VARIABLES = {
   clusterBkg: '#2C2A25',
   clusterBorder: '#47443C',
   edgeLabelBackground: '#24231F',
-  fontSize: '15px',
+  fontSize: '14px',
   fontFamily: FONT_STACK,
 };
 
@@ -199,12 +199,9 @@ function parseAndNormalizeSvg(rawSvg: string): ParsedDiagram {
 }
 
 /**
- * Compute comfortable default inline display dimensions:
- * - Narrow/medium diagrams scale up gently (up to 1.35x natural width, capped at 94% of inner card width)
- *   so vertical flowcharts render large and immediately legible without zooming.
- * - Wide diagrams fit inner card width cleanly down to a minimum readable scale of 0.62x
- *   (eliminating right-edge clipping for standard 3–4 node diagrams in 3-pane 1280×800), enabling
- *   smooth horizontal scrolling only for genuinely ultra-wide diagrams where availW / vbW < 0.62.
+ * Default inline size: natural size (never upscaled, so diagram text matches body text),
+ * shrink to the card width when wider (floor 40%, beyond that scroll), and gently shrink very
+ * tall flowcharts (floor 72%) so one diagram doesn't eat several screens. Fullscreen still fits.
  */
 function computeInlineBaseSize(
   vbW: number,
@@ -214,22 +211,17 @@ function computeInlineBaseSize(
   const safeW = Math.max(1, vbW);
   const safeH = Math.max(1, vbH);
   const safeAvail = Math.max(200, Math.floor(availWidth));
-  const minScale = 0.62;
+  // Always try to fit the card width first (wide windows / fullscreen app included);
+  // only genuinely huge diagrams fall back to horizontal scrolling below 40%.
+  const minScale = 0.4;
 
-  let scale: number;
-  if (safeW <= safeAvail) {
-    const maxUpscaleWidth = safeAvail * 0.94;
-    const upscaledWidth = Math.min(safeW * 1.35, maxUpscaleWidth);
-    const targetWidth = Math.max(safeW, upscaledWidth);
-    scale = targetWidth / safeW;
+  // Never upscale: diagram text stays at its natural size (same as body text).
+  let scale = safeW <= safeAvail ? 1 : Math.max(minScale, safeAvail / safeW);
 
-    // Keep tall narrow vertical diagrams comfortable without ballooning height excessively
-    const maxUpscaledHeight = 920;
-    if (safeH * scale > maxUpscaledHeight && safeH <= maxUpscaledHeight) {
-      scale = Math.max(1, maxUpscaledHeight / safeH);
-    }
-  } else {
-    scale = Math.max(minScale, safeAvail / safeW);
+  // Tall vertical flowcharts: shrink gently so one diagram doesn't take several screens
+  const maxComfortHeight = 620;
+  if (safeH * scale > maxComfortHeight) {
+    scale = Math.min(scale, Math.max(0.72, maxComfortHeight / safeH));
   }
 
   const fitsCard = safeW <= safeAvail || safeAvail / safeW >= minScale;
@@ -261,6 +253,10 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
   const [cardWidth, setCardWidth] = useState<number>(DEFAULT_CARD_WIDTH);
   const [zoom, setZoom] = useState<number>(1.0);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // Width of the reading column the card sits in; wide diagrams may break out to the full pane
+  const [columnWidth, setColumnWidth] = useState<number>(0);
+  const [canBreakOut, setCanBreakOut] = useState<boolean>(false);
   const inlineSvgHostRef = useRef<HTMLDivElement | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -335,6 +331,21 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
     return () => observer.disconnect();
   }, [isBodyMounted]);
 
+  // Track the reading-column width (parent of the card) so wide diagrams can use the whole pane
+  useLayoutEffect(() => {
+    if (!isBodyMounted) return;
+    const card = cardRef.current;
+    const parent = card?.parentElement;
+    if (!card || !parent) return;
+    setCanBreakOut(Boolean(card.closest('.note-reading-col')));
+    const update = () => setColumnWidth(Math.floor(parent.getBoundingClientRect().width));
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [isBodyMounted]);
+
   // Render Mermaid diagram (serialized to avoid global mermaid.initialize race across blocks)
   useEffect(() => {
     let cancelled = false;
@@ -364,6 +375,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
             useMaxWidth: false,
             htmlLabels: true,
             padding: 14,
+            wrappingWidth: 160,
             nodeSpacing: 34,
             rankSpacing: 46,
             curve: 'basis',
@@ -622,11 +634,22 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ code, isDark }) => {
   }
 
   const inlineZoomPct = Math.round(zoom * 100);
+  const isWideDiagram =
+    canBreakOut && !!diagram && columnWidth > 0 && diagram.vbW + 40 > columnWidth;
   const modalZoomPct = Math.round(modalZoom * 100);
 
   return (
     <>
-      <div className="mermaid-card not-prose my-5 overflow-hidden rounded-md border border-line bg-panel">
+      <div
+        ref={cardRef}
+        data-wide={isWideDiagram ? 'true' : undefined}
+        style={
+          isWideDiagram
+            ? ({ '--mermaid-need': `${Math.ceil((diagram?.vbW ?? 0) + 40)}px` } as React.CSSProperties)
+            : undefined
+        }
+        className="mermaid-card not-prose my-5 overflow-hidden rounded-md border border-line bg-panel"
+      >
         {/* Header Bar */}
         <div className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 text-xs text-ink-2">
           <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-2">

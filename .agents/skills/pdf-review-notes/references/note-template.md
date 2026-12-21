@@ -136,5 +136,6 @@ updated: YYYY-MM-DD
 ### 语法与路径安全
 - **LaTeX**：行内 `$...$`，独立公式 `$$` 独占一行；矩阵/分段用 `\begin{bmatrix}` / `\begin{cases}`；公式内避免未转义中文标点。
 - **Mermaid**：节点含括号、冒号或符号时一律加双引号，如 `A["状态转移 (DP)"]`。
+- **Mermaid 控宽**：笔记栏约 50rem 宽，同一层并列节点 ≤ 4 个、节点文字 ≤ 16 字（例题清单放正文不塞节点）；包含/嵌套关系图（如复杂度类）每层 `subgraph` 内只放 1–2 个节点，其余示例写在图下列表，避免横向铺开到需要缩小或滚动才能看全。
 - **插图路径**（保持工具链防冲突命名）：`.pptx` 用 `![[assets/<slug>_s001_fig01.png]]`，单章 PDF 用 `![[assets/<slug>_p001_fig01.png]]`，整本教材用 `![[assets/p001_fig01.png]]`。
 - **同步无损保留**：`uv run study sync-obsidian <slug>` 默认保留 Obsidian 中的 `mastery` 与 `<!-- user-notes:start -->...<!-- user-notes:end -->` 手写内容。

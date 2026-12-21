@@ -992,6 +992,57 @@ def test_thread_chat_never_persists_blank_assistant_message_on_empty_agy_abort(
     assert "agy" not in thread_data2.get("cli_sessions", {})
 
 
+def test_thread_chat_keeps_partial_answer_when_stopped_mid_stream(
+    isolated_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stopping a turn (CLI killed → error after some tokens) must keep the half answer, flagged `stopped`."""
+    import importlib
+
+    from ai_learning.agents import drivers as drivers_mod
+    from ai_learning.agents.transport import make_error_event, make_token_event
+
+    web_app_mod = importlib.import_module("ai_learning.web.app")
+    client = TestClient(create_app())
+
+    monkeypatch.setattr(drivers_mod.shutil, "which", lambda name: "/usr/bin/true" if name == "agy" else None)
+
+    async def _killed_runner(**kwargs: Any):
+        yield make_token_event("## 1. 数据库系统概述\n\n")
+        yield make_token_event("数据库是长期存储在计算机内、有组织的")
+        yield make_error_event("进程已被用户终止")
+
+    monkeypatch.setattr(web_app_mod, "stream_thread_cli_agent", _killed_runner)
+
+    thread_id = client.post("/api/threads", json={"subject": "数据库系统"}).json()["thread"]["id"]
+    resp = client.post(
+        f"/api/threads/{thread_id}/chat",
+        json={"message": "总结第一章", "cli_agent": "agy", "subject": "数据库系统", "attach_active_context": False},
+    )
+    assert resp.status_code == 200, resp.text
+    assert "done" not in [name for name, _ in _parse_sse(resp.text)]
+
+    messages = client.get(f"/api/threads/{thread_id}").json()["thread"]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"]
+    partial = messages[1]
+    assert partial.get("stopped") is True
+    assert partial["content"].startswith("## 1. 数据库系统概述")
+    assert "有组织的" in partial["content"]
+    assert partial.get("cli_agent") == "agy"
+
+    # Nothing streamed → nothing persisted (no blank bubbles)
+    async def _silent_runner(**kwargs: Any):
+        yield make_error_event("进程已被用户终止")
+
+    monkeypatch.setattr(web_app_mod, "stream_thread_cli_agent", _silent_runner)
+    client.post(
+        f"/api/threads/{thread_id}/chat",
+        json={"message": "再来", "cli_agent": "agy", "subject": "数据库系统", "attach_active_context": False},
+    )
+    messages2 = client.get(f"/api/threads/{thread_id}").json()["thread"]["messages"]
+    assert [m["role"] for m in messages2] == ["user", "assistant", "user"]
+
+
 def test_thread_chat_deduplicates_duplicate_client_message_id(
     isolated_env: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1245,3 +1296,26 @@ def test_thread_recovery_bounds_and_lookup():
     assert "data/threads/thr_example.json" in prompt
     empty = build_thread_chat_prompt(user_message="A", thread_id="thr_example", history=[])
     assert "本对话近期记录" not in empty and "data/threads/" not in empty
+
+
+def test_sse_keepalive_emits_heartbeats_without_cancelling_slow_stream() -> None:
+    import asyncio
+    from ai_learning.web.app import _with_sse_keepalive
+
+    async def _slow_source():
+        await asyncio.sleep(0.06)
+        yield "event: token\ndata: {\"delta\":\"ok\"}\n\n"
+        await asyncio.sleep(0.06)
+        yield "event: done\ndata: {\"text\":\"ok\"}\n\n"
+
+    async def _collect() -> list[str]:
+        out: list[str] = []
+        async for chunk in _with_sse_keepalive(_slow_source(), interval=0.02):
+            out.append(chunk)
+        return out
+
+    chunks = asyncio.run(_collect())
+    assert chunks[0] == ": connected\n\n"
+    assert ": keepalive\n\n" in chunks
+    assert any("event: token" in c for c in chunks)
+    assert any("event: done" in c for c in chunks)

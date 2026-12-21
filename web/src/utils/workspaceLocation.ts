@@ -16,7 +16,14 @@ export function resolveLocation(raw: string | null, subjects: SubjectDirectory[]
   const book = books.find(b => b.slug === saved.slug && normalizeSubject(b.subject) === subject.name);
   const chapter = book?.chapters.find(c => c.chapter_id === saved.chapterId);
   if (book && chapter) {
-    return { kind: 'chapter', subject, book, chapter, source: saved.source === true } as const;
+    return {
+      kind: 'chapter',
+      subject,
+      book,
+      chapter,
+      source: saved.source === true,
+      compare: saved.compare === true,
+    } as const;
   }
   const note = subject.standalone_notes.find(n => n.filename === saved.filename);
   if (note) return { kind: 'note', subject, note } as const;

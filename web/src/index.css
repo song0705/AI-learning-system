@@ -10,6 +10,7 @@
     --c-muted: 243 241 236;
     --c-selected: 239 236 230;
     --c-line: 232 230 225;
+    --c-figure: 244 242 237;
     --c-line-strong: 213 210 202;
     --c-ink: 31 31 31;
     --c-ink-2: 95 94 90;
@@ -75,6 +76,7 @@
     --c-muted: 44 42 37;
     --c-selected: 50 48 42;
     --c-line: 52 50 44;
+    --c-figure: 27 26 23;
     --c-line-strong: 71 68 60;
     --c-ink: 232 230 225;
     --c-ink-2: 166 163 155;
@@ -141,13 +143,21 @@
 
 /* KaTeX typography polish */
 .katex-display {
+  display: block;
+  text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.85rem 1.1rem;
-  margin: 1rem 0 !important;
+  margin: 1rem auto !important;
   border-radius: 0.5rem;
   background-color: rgb(var(--c-muted));
   border: 1px solid rgb(var(--c-line));
+}
+
+.katex-display > .katex {
+  display: inline-block;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .katex {
@@ -373,7 +383,12 @@ details.obsidian-callout[open] .callout-chevron {
 .note-table-scroll tr > :first-child { font-weight: 500; }
 .note-table-scroll td:nth-child(n+2) { min-width: 6em; }
 .obsidian-prose .note-table-scroll tr:has(> :nth-child(4)) td { min-width: 8em; }
-.obsidian-prose .katex-display { background: transparent; border: 0; padding: .45rem 0; }
+.obsidian-prose .katex-display {
+  background: transparent;
+  border: 0;
+  padding: 0.45rem 0;
+  text-align: center;
+}
 
 .visual-steps .note-table-scroll td:has(strong) {
   background: rgb(var(--c-selected));
@@ -406,15 +421,62 @@ details.obsidian-callout[open] .callout-chevron {
 }
 
 .mermaid-card {
+  position: relative;
   container-type: inline-size;
+}
+
+/* Wide diagrams in the note column break out to the full pane width (still centred),
+   so a maximised / fullscreen pane actually gives the diagram more room. */
+.note-pane-container {
+  container-type: inline-size;
+}
+.note-reading-col .mermaid-card[data-wide='true'] {
+  position: relative;
+  left: 50%;
+  width: min(calc(100cqw - 1rem), var(--mermaid-need, 100%));
+  max-width: none;
+  transform: translateX(-50%);
+}
+
+/*
+ * Mermaid measures label boxes with its own font stack and line-height 1.5 before the SVG is
+ * inserted. Inside the note column the prose styles (letter-spacing 0.01em, p line-height 1.82,
+ * serif body font, cv-features) would otherwise leak into the <foreignObject> labels and make
+ * text wider/taller than the measured box → clipped words like "2SAT补" / half-hidden lines.
+ */
+.mermaid-svg-container,
+.mermaid-svg-container * {
+  letter-spacing: normal !important;
+}
+.mermaid-svg-container foreignObject,
+.mermaid-svg-container foreignObject div,
+.mermaid-svg-container foreignObject span,
+.mermaid-svg-container foreignObject p {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+  line-height: 1.5 !important;
+  margin: 0 !important;
+  overflow: visible;
 }
 
 @container (max-width: 420px) {
   .mermaid-card .mermaid-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    display: none;
   }
+}
+
+/* Preserved visual highlight when a browser extension steals focus or clears native selection */
+::highlight(study-selection) {
+  background-color: rgb(var(--c-accent) / 0.22);
+  color: inherit;
+}
+
+/* Prevent sandboxed visual-html iframes from swallowing pointer events while dragging pane dividers */
+body[data-resizing="true"] iframe {
+  pointer-events: none;
+}
+
+/* Indeterminate background-job bar (used only when the backend reports no measurable progress) */
+@keyframes jobslide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(400%); }
 }

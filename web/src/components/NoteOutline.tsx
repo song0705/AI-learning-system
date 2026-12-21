@@ -125,7 +125,7 @@ export function NoteOutline({ preview, editor, markdown }: {
       const target = item.element;
       pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 18;
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        target.animate([{ backgroundColor: 'rgba(14,165,233,.23)' }, { backgroundColor: 'transparent' }], 1200);
+        target.animate([{ backgroundColor: 'rgb(var(--c-accent) / 0.16)' }, { backgroundColor: 'transparent' }], 1200);
       }
       toggle.current?.focus({ preventScroll: true });
     } else if (editor.current && item.offset != null) {

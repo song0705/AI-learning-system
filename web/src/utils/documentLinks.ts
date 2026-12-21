@@ -22,7 +22,11 @@ export function findDocument(path: string, subjects: SubjectDirectory[], current
     };
     if (stem === s.moc_filename.replace(/\.md$/i, '')) add({ kind: 'subject', name: s.name }, s.rel_dir);
     for (const note of s.standalone_notes) {
-      if (note.filename.replace(/\.md$/i, '') === stem) add({ kind: 'standalone', name: s.name, note }, s.rel_dir);
+      const noteParts = note.filename.replace(/\\/g, '/').split('/');
+      const baseStem = (noteParts.pop() ?? '').replace(/\.md$/i, '');
+      const subFolder = note.folder || noteParts.join('/');
+      const noteFolder = subFolder ? `${s.rel_dir}/${subFolder}` : s.rel_dir;
+      if (baseStem === stem) add({ kind: 'standalone', name: s.name, note }, noteFolder);
     }
     for (const book of s.books) {
       const slug = book.slug;
@@ -34,10 +38,12 @@ export function findDocument(path: string, subjects: SubjectDirectory[], current
       } else if (stem === '00-总览-MOC' && book.has_moc) {
         add({ kind: 'moc', slug }, folder);
       } else {
-        const chapter = book.chapters.find(ch => ch.note_filename.replace(/\.md$/i, '') === stem || ch.title === stem);
+        const chapter = book.chapters.find(
+          ch => ch.has_note !== false && (ch.note_filename.replace(/\.md$/i, '') === stem || ch.title === stem)
+        );
         if (chapter) {
           add({ kind: 'chapter', slug, id: chapter.chapter_id }, folder);
-        } else if (book.title === stem && book.chapters.length) {
+        } else if (book.title === stem && book.chapters.length && book.chapters[0].has_note !== false) {
           add({ kind: 'chapter', slug, id: book.chapters[0].chapter_id }, folder);
         }
       }

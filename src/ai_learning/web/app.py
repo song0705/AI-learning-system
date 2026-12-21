@@ -221,6 +221,58 @@ OBSIDIAN_REQUIRED_DETAIL = (
 )
 
 
+async def _with_sse_keepalive(
+    source: AsyncIterator[str],
+    *,
+    interval: float = KEEPALIVE_INTERVAL_SECONDS,
+) -> AsyncIterator[str]:
+    """Wrap an SSE stream with immediate flush + periodic `: keepalive` heartbeats.
+
+    Uses a dedicated producer task + queue so idle timeouts never cancel the
+    underlying CLI/LLM stream while it is thinking or running long tool calls.
+    """
+    yield ": connected\n\n"
+
+    sentinel = object()
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=64)
+
+    async def _pump() -> None:
+        try:
+            async for chunk in source:
+                await queue.put(("item", chunk))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await queue.put(("error", exc))
+        finally:
+            await queue.put(("done", sentinel))
+
+    pump_task = asyncio.create_task(_pump())
+    try:
+        while True:
+            try:
+                kind, payload = await asyncio.wait_for(queue.get(), timeout=interval)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+            if kind == "item":
+                yield payload
+            elif kind == "error":
+                raise payload
+            else:
+                break
+    finally:
+        if not pump_task.done():
+            pump_task.cancel()
+        await asyncio.gather(pump_task, return_exceptions=True)
+        aclose = getattr(source, "aclose", None)
+        if callable(aclose):
+            try:
+                await aclose()
+            except Exception:
+                pass
+
+
 # ---------------------------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------------------------
@@ -730,6 +782,35 @@ def _make_chat_message(
     if context_pack is not None:
         msg["context_pack"] = context_pack
     return msg
+
+
+def _persist_stopped_partial(
+    threads_dir: Path,
+    thread_id: str,
+    user_msg_id: str,
+    text: str,
+    **meta: Any,
+) -> dict[str, Any] | None:
+    """Keep the half-finished answer when a chat turn is stopped / disconnected mid-stream.
+
+    Only commits when the turn is still pending (never resurrects a recalled turn or
+    deleted thread) and there is visible text to keep.
+    """
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    try:
+        latest = pending_thread(threads_dir, thread_id, user_msg_id)
+        if latest is None:
+            return None
+        msg = _make_chat_message(role="assistant", content=clean, **meta)
+        msg["stopped"] = True
+        latest.messages.append(msg)
+        save_thread(threads_dir, latest)
+        return msg
+    except Exception:
+        logger.warning("Failed to persist stopped partial answer for thread %s", thread_id, exc_info=True)
+        return None
 
 
 def _validate_material_upload(filename: str | None, content: bytes) -> tuple[str, str]:
@@ -2901,7 +2982,7 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                subject_cli_stream(),
+                _with_sse_keepalive(subject_cli_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -2982,7 +3063,7 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                subject_llm_stream(),
+                _with_sse_keepalive(subject_llm_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -3184,7 +3265,9 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                side_cli_stream(), media_type="text/event-stream", headers=sse_headers
+                _with_sse_keepalive(side_cli_stream()),
+                media_type="text/event-stream",
+                headers=sse_headers,
             )
 
         if effective_driver == "llm_api" and public_config_view(cfg)["llm_configured"]:
@@ -3216,7 +3299,9 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                side_llm_stream(), media_type="text/event-stream", headers=sse_headers
+                _with_sse_keepalive(side_llm_stream()),
+                media_type="text/event-stream",
+                headers=sse_headers,
             )
 
         async def side_unavail_stream() -> AsyncIterator[str]:
@@ -3572,6 +3657,7 @@ def create_app() -> FastAPI:
                 latest_model_label: str = display_model_label
                 note_updated_on_disk = False
                 last_error_detail = ""
+                finalized = False
 
                 temp = None
                 try:
@@ -3924,6 +4010,7 @@ def create_app() -> FastAPI:
                             latest_thread.last_model_label = latest_model_label or latest_model
                             latest_thread.messages.append(assistant_msg)
                             thread = save_thread(threads_dir, latest_thread)
+                            finalized = True
                             thread_meta = thread_meta_from_record(thread).model_dump()
 
                             yield _sse_event(
@@ -3952,11 +4039,25 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
                 finally:
+                    if not finalized:
+                        _persist_stopped_partial(
+                            threads_dir,
+                            safe_id,
+                            user_msg["id"],
+                            "".join(collected_text),
+                            cli_agent=effective_driver,
+                            cli_model=latest_model or None,
+                            cli_model_label=latest_model_label or None,
+                            tool_events=tool_events_log,
+                            note_updated_on_disk=note_updated_on_disk,
+                            snapshot_id=latest_snapshot_id,
+                            context_pack=latest_context_pack,
+                        )
                     if temp:
                         temp.cleanup()
 
             return StreamingResponse(
-                thread_cli_stream(),
+                _with_sse_keepalive(thread_cli_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -3985,6 +4086,7 @@ def create_app() -> FastAPI:
                 nonlocal thread
                 chunks: list[str] = []
                 llm_model = cfg.llm_model.strip()
+                finalized = False
                 try:
                     meta_evt = make_cli_meta_event(
                         cli="llm_api",
@@ -4082,6 +4184,7 @@ def create_app() -> FastAPI:
                     thread.last_model_label = llm_model
                     thread.messages.append(assistant_msg)
                     thread = save_thread(threads_dir, thread)
+                    finalized = True
                     thread_meta = thread_meta_from_record(thread).model_dump()
 
                     yield _sse_event(
@@ -4107,9 +4210,21 @@ def create_app() -> FastAPI:
                 except Exception as exc:
                     logger.exception("Thread LLM stream failed for %s", safe_id)
                     yield _sse_event("error", {"detail": str(exc)})
+                finally:
+                    if not finalized:
+                        _persist_stopped_partial(
+                            threads_dir,
+                            safe_id,
+                            user_msg["id"],
+                            "".join(chunks),
+                            cli_agent="llm_api",
+                            cli_model=llm_model or None,
+                            cli_model_label=llm_model or None,
+                            context_pack=llm_context_meta,
+                        )
 
             return StreamingResponse(
-                thread_llm_stream(),
+                _with_sse_keepalive(thread_llm_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -5541,7 +5656,7 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                cli_stream(),
+                _with_sse_keepalive(cli_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -5665,7 +5780,7 @@ def create_app() -> FastAPI:
                     yield _sse_event("error", {"detail": str(exc)})
 
             return StreamingResponse(
-                llm_stream(),
+                _with_sse_keepalive(llm_stream()),
                 media_type="text/event-stream",
                 headers=sse_headers,
             )
@@ -5774,6 +5889,22 @@ def create_app() -> FastAPI:
         safe_name = _validate_segment(filename, "asset filename")
         paths = get_paths()
         cfg = load_config()
+
+        if safe_slug.startswith("subject:"):
+            subj_name = _validate_subject_segment(safe_slug[len("subject:"):])
+            if is_obsidian_direct_active(cfg):
+                vault = Path(cfg.obsidian_vault_path).expanduser().resolve()
+                clean_subdir = cfg.obsidian_subdir.strip().strip("/\\")
+                shelf_root = vault / clean_subdir if clean_subdir else vault
+                subj_assets_dir = _safe_child_path(shelf_root, subj_name, "assets")
+                subj_asset = _safe_asset_path(
+                    subj_assets_dir,
+                    safe_name,
+                    (subj_assets_dir, paths["books_dir"]),
+                )
+                if subj_asset is not None:
+                    return FileResponse(subj_asset)
+            raise HTTPException(status_code=404, detail=f"Asset '{safe_name}' not found")
 
         primary_dir = paths["books_dir"] / safe_slug / "assets"
         primary = _safe_child_path(primary_dir, safe_name)

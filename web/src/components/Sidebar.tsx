@@ -1,18 +1,13 @@
-import { isJobActive } from '../utils/jobProgress';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertCircle,
   BookMarked,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   FileCode2,
   FileText,
   FileUp,
   Image as ImageIcon,
-  Layers,
   Link2,
   Loader2,
   Map as MapIcon,
@@ -46,6 +41,8 @@ import {
   normalizeSourceKind,
 } from '../utils/taxonomy';
 import { SubjectSwitcher } from './SubjectSwitcher';
+import { JobsTray, useDismissedJobs } from './JobsTray';
+import { isJobActive } from '../utils/jobProgress';
 import { NoteExplorerTree } from './NoteExplorerTree';
 import { SourceExplorerTree } from './SourceExplorerTree';
 
@@ -67,6 +64,8 @@ interface SidebarProps {
   isConnectingObsidian: boolean;
   isUploading?: boolean;
   uploadProgressLabel?: string;
+  /** Basenames of files whose import request is in flight. */
+  uploadingNames?: string[];
   splittingSupplementKey?: string | null;
   newSubjectTrigger?: number;
   onToggleTheme: () => void;
@@ -160,51 +159,6 @@ type SidebarNoteEntry =
       note: StandaloneNoteItem;
     };
 
-function formatJobStatusText(job: JobRecord): string {
-  if (job.status === 'failed') {
-    return job.error?.trim() || job.stage_label || '执行失败';
-  }
-  if (job.status === 'cancelled') {
-    return job.stage_label || '已取消';
-  }
-  if (job.status === 'completed') {
-    if (job.resolution === 'auto_merged' && job.matched_title) {
-      return `已归并至《${job.matched_title}》`;
-    }
-    return job.stage_label || '已完成';
-  }
-  if (job.status === 'parsing' && job.progress_total > 0 &&
-      job.progress_current >= job.progress_total && job.stage_label?.startsWith('解析第')) {
-    return '页面已解析，等待后续处理';
-  }
-  if (job.stage_label?.trim()) {
-    return job.stage_label.trim();
-  }
-  if (job.status === 'parsing') {
-    return job.progress_total > 0
-      ? `解析第 ${job.progress_current}/${job.progress_total} 页`
-      : '正在解析资料…';
-  }
-  if (job.status === 'generating') {
-    return job.cli_agent && job.cli_agent !== 'auto'
-      ? `调用 ${job.cli_agent} 生成中…`
-      : '调用 CLI 生成初稿…';
-  }
-  return '排队等待中';
-}
-
-function getJobProgressPercent(job: JobRecord): number {
-  if (job.status === 'completed') return 100;
-  if (job.status === 'failed' || job.status === 'cancelled') return 100;
-  if (job.progress_total > 0) {
-    const raw = Math.round((job.progress_current / job.progress_total) * 100);
-    return Math.min(100, Math.max(6, raw));
-  }
-  if (job.status === 'generating') return 72;
-  if (job.status === 'parsing') return 28;
-  return 10;
-}
-
 export const Sidebar: React.FC<SidebarProps> = ({
   width = 256,
   subjects,
@@ -223,6 +177,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isConnectingObsidian,
   isUploading = false,
   uploadProgressLabel = '',
+  uploadingNames = [],
   splittingSupplementKey = null,
   newSubjectTrigger = 0,
   onToggleTheme,
@@ -255,18 +210,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRequireObsidianConnect,
 }) => {
   const newSubjectInputRef = useRef<HTMLInputElement | null>(null);
-  const prevSubjectRef = useRef<string | null>(null);
+  const prevSubjectRef = useRef<string | null>(
+    (() => {
+      try {
+        return window.sessionStorage.getItem('study.sidebar.tabSubject');
+      } catch {
+        return null;
+      }
+    })()
+  );
   const addSplitBtnRef = useRef<HTMLDivElement | null>(null);
   const addPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<SidebarTab>('notes');
+  const [activeTab, setActiveTabState] = useState<SidebarTab>(() => {
+    try {
+      return window.sessionStorage.getItem('study.sidebar.tab') === 'sources' ? 'sources' : 'notes';
+    } catch {
+      return 'notes';
+    }
+  });
+  const setActiveTab = useCallback((next: SidebarTab) => {
+    setActiveTabState(next);
+    try {
+      window.sessionStorage.setItem('study.sidebar.tab', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [dismissedJobIds, dismissJobs] = useDismissedJobs();
   const [showNewSubjectForm, setShowNewSubjectForm] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState('');
   const [expandedBooks, setExpandedBooks] = useState<Record<string, boolean>>({});
   const [expandedSupplements, setExpandedSupplements] = useState<Record<string, boolean>>({});
   const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(null);
-  const [dismissedJobIds, setDismissedJobIds] = useState<string[]>([]);
-  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
 
   // Local import options
   const [addPopoverOpen, setAddPopoverOpen] = useState(false);
@@ -356,6 +332,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     if (prevSubjectRef.current !== activeSubjectName) {
       prevSubjectRef.current = activeSubjectName;
+      try {
+        window.sessionStorage.setItem('study.sidebar.tabSubject', activeSubjectName);
+      } catch {
+        // ignore storage errors
+      }
       const defaultTab: SidebarTab =
         notesCount > 0 ? 'notes' : sourcesCount > 0 ? 'sources' : 'notes';
       setActiveTab(defaultTab);
@@ -555,42 +536,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     vaultPathFallbackName ||
     'Obsidian';
 
-  const visibleJobs = useMemo(() => {
-    if (jobs.length === 0) return [];
-    const dismissed = new Set(dismissedJobIds);
-    const active = jobs.filter((j) => isJobActive(j));
-    const finished = jobs
-      .filter((j) => !isJobActive(j) && !dismissed.has(j.job_id))
-      .slice(0, 3);
-    return [...active, ...finished];
-  }, [jobs, dismissedJobIds]);
-
-  const activeJobCount = useMemo(
-    () => jobs.filter((j) => isJobActive(j)).length,
-    [jobs]
-  );
-
-  const hasDismissibleJobs = useMemo(
-    () => visibleJobs.some((j) => !isJobActive(j)),
-    [visibleJobs]
-  );
-
-  const handleDismissFinishedJobs = () => {
-    const finishedIds = visibleJobs
-      .filter((j) => !isJobActive(j))
-      .map((j) => j.job_id);
-    if (finishedIds.length === 0) return;
-    setDismissedJobIds((prev) => Array.from(new Set([...prev, ...finishedIds])));
-  };
-
-  const handleCancelClick = async (jobId: string) => {
-    setCancellingJobId(jobId);
-    try {
-      await onCancelJob(jobId);
-    } finally {
-      setCancellingJobId(null);
-    }
-  };
+  const subjectInlineJobs = useMemo(() => {
+    if (!activeSubjectName) return [];
+    const hidden = new Set(dismissedJobIds);
+    return jobs.filter(
+      (j) =>
+        j.subject === activeSubjectName &&
+        (isJobActive(j) || (j.status === 'failed' && !hidden.has(j.job_id)))
+    );
+  }, [jobs, activeSubjectName, dismissedJobIds]);
 
   const handleNativeSymlinkPick = async (mode: 'files' | 'folders' | 'mixed' = 'files') => {
     if (!activeSubjectObj || isUploading || isPickingLocal) return;
@@ -672,7 +626,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       style={{ width: `${width}px` }}
-      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-line bg-paper"
+      className="flex h-full shrink-0 flex-col overflow-clip border-r border-line bg-paper"
     >
       {/* Single Compact 48px Header */}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-3">
@@ -927,17 +881,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             }
             statusBanner={
-              isUploading && uploadProgressLabel ? (
+              isUploading && uploadProgressLabel && uploadingNames.length === 0 ? (
                 <div
                   role="status"
                   data-testid="sidebar-upload-status"
-                  className="mb-2 flex items-center gap-1.5 rounded border border-line-strong/80 bg-selected px-2.5 py-1.5 text-[11px] font-medium text-accent"
+                  className="mb-1 flex items-center gap-1.5 px-2 py-1 text-[11px] text-ink-3"
                 >
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                   <span className="min-w-0 flex-1 truncate">{uploadProgressLabel}</span>
                 </div>
               ) : null
             }
+            jobs={subjectInlineJobs}
+            stagingNames={isUploading ? uploadingNames : []}
+            onCancelJob={(jobId) => void onCancelJob(jobId)}
+            onDismissJob={(jobId) => dismissJobs([jobId])}
             emptyPlaceholder={
               <div className="mt-1 flex flex-col items-center rounded-md border border-dashed border-line-strong bg-panel/85 px-3 py-5 text-center transition hover:border-line-strong">
                 <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-md border border-line-strong/80 bg-selected text-accent">
@@ -1546,143 +1504,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           document.body
         )}
 
-      {/* Slim Background Jobs Strip — Completely Hidden When Idle */}
-      {visibleJobs.length > 0 && (
-        <div className="shrink-0 border-t border-line bg-paper px-3 py-2">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {activeJobCount > 0 ? (
-                <Loader2 className="h-3 w-3 animate-spin text-accent" />
-              ) : (
-                <Layers className="h-3 w-3 text-ink-2" />
-              )}
-              <span className="text-[11px] font-semibold text-ink-2">
-                后台任务
-              </span>
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-ink-2">
-                {activeJobCount > 0 ? `${activeJobCount} 进行中` : visibleJobs.length}
-              </span>
-            </div>
-            {hasDismissibleJobs && (
-              <button
-                type="button"
-                onClick={handleDismissFinishedJobs}
-                className="text-[10.5px] font-medium text-ink-2 transition hover:text-ink"
-              >
-                清除
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-32 space-y-1.5 overflow-y-auto">
-            {visibleJobs.map((job) => {
-              const running = isJobActive(job);
-              const failed = job.status === 'failed';
-              const completed = job.status === 'completed';
-              const cancelled = job.status === 'cancelled';
-              const pct = getJobProgressPercent(job);
-              const statusText = formatJobStatusText(job);
-              const targetBookSlug = job.book_slug || job.target_slug;
-              const targetBook = targetBookSlug
-                ? books.find((b) => b.slug === targetBookSlug)
-                : null;
-
-              return (
-                <div
-                  key={job.job_id}
-                  onClick={() => {
-                    if (completed && targetBook && targetBook.chapters.length > 0) {
-                      const matchedChapter =
-                        (job.target_chapter_id &&
-                          targetBook.chapters.find(
-                            (c) => c.chapter_id === job.target_chapter_id
-                          )) ||
-                        targetBook.chapters[0];
-                      const openAs =
-                        matchedChapter?.has_note || targetBook.notes_completed > 0
-                          ? 'note'
-                          : 'source';
-                      onSelectChapter(targetBook.slug, matchedChapter.chapter_id, openAs);
-                    }
-                  }}
-                  className={`rounded border px-2 py-1.5 transition ${
-                    completed && targetBook
-                      ? 'cursor-pointer border-line bg-panel hover:border-line-strong'
-                      : 'border-line bg-panel'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    {job.status === 'parsing' || job.status === 'generating' ? (
-                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
-                    ) : job.status === 'queued' ? (
-                      <Clock className="h-3 w-3 shrink-0 text-ink-2" />
-                    ) : completed ? (
-                      <CheckCircle2 className="h-3 w-3 shrink-0 text-accent" />
-                    ) : failed ? (
-                      <AlertCircle className="h-3 w-3 shrink-0 text-bad" />
-                    ) : (
-                      <X className="h-3 w-3 shrink-0 text-ink-3" />
-                    )}
-
-                    <span
-                      title={[job.subject, job.file_name].filter(Boolean).join(" · ")}
-                      className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink"
-                    >
-                      {job.subject && job.subject !== activeSubjectName ? `${job.subject} · ` : null}{job.file_name}
-                    </span>
-
-                    {running && (
-                      <button
-                        type="button"
-                        disabled={cancellingJobId === job.job_id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleCancelClick(job.job_id);
-                        }}
-                        title="取消后台任务"
-                        aria-label={`取消任务 ${job.file_name}`}
-                        className="shrink-0 rounded p-0.5 text-ink-3 transition hover:bg-bad-soft hover:text-bad disabled:opacity-40"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div
-                    className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
-                      failed
-                        ? 'text-bad'
-                        : 'text-ink-2'
-                    }`}
-                  >
-                    <span className="min-w-0 truncate">{statusText}</span>
-                    {running && job.progress_total > 0 && (
-                      <span className="shrink-0 tabular-nums">
-                        {job.progress_current}/{job.progress_total}
-                      </span>
-                    )}
-                  </div>
-
-                  {(running || failed) && (
-                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-line">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          failed
-                            ? 'bg-bad'
-                            : cancelled
-                            ? 'bg-line-strong'
-                            : 'bg-accent'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <JobsTray
+        jobs={jobs}
+        dismissedIds={dismissedJobIds}
+        onDismiss={dismissJobs}
+        excludeSubject={activeTab === 'sources' && activeSubjectName ? activeSubjectName : undefined}
+        books={books}
+        activeSubjectName={activeSubjectName ?? undefined}
+        onCancelJob={onCancelJob}
+        onSelectChapter={onSelectChapter}
+      />
 
       {/* Single Quiet Bottom Vault Status Footer (NO duplicate gear icon!) */}
       <div className="shrink-0 border-t border-line px-3 py-2">

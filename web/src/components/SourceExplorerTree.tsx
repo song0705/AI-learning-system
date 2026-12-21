@@ -12,7 +12,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BookSummary } from '../types';
+import type { BookSummary, JobRecord } from '../types';
+import { isJobActive } from '../utils/jobProgress';
+import { BookJobProgress, PendingJobRow, StagingRow } from './JobInline';
 import { compareNaturalChinese } from '../utils/taxonomy';
 import {
   applyExplorerClickSelection,
@@ -55,6 +57,12 @@ interface SourceExplorerTreeProps {
   headerRightActions: React.ReactNode;
   emptyPlaceholder: React.ReactNode;
   statusBanner?: React.ReactNode;
+  /** Active / failed background jobs of this subject, shown inline under file names. */
+  jobs?: JobRecord[];
+  /** File names whose upload request is in flight (no backend job yet). */
+  stagingNames?: string[];
+  onCancelJob?: (jobId: string) => void;
+  onDismissJob?: (jobId: string) => void;
 }
 
 type ContextMenuState =
@@ -184,6 +192,10 @@ export const SourceExplorerTree: React.FC<SourceExplorerTreeProps> = ({
   headerRightActions,
   emptyPlaceholder,
   statusBanner,
+  jobs = [],
+  stagingNames = [],
+  onCancelJob,
+  onDismissJob,
 }) => {
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [focusedFolder, setFocusedFolder] = useState<string>('');
@@ -518,7 +530,28 @@ export const SourceExplorerTree: React.FC<SourceExplorerTreeProps> = ({
     </div>
   );
 
+  const { bookJobMap, pendingJobs } = useMemo(() => {
+    const slugs = new Set(books.map((b) => b.slug));
+    const map = new Map<string, JobRecord>();
+    const pending: JobRecord[] = [];
+    for (const job of jobs) {
+      const slug = job.book_slug || job.target_slug;
+      if (slug && slugs.has(slug)) {
+        const prev = map.get(slug);
+        if (!prev || (isJobActive(job) && !isJobActive(prev))) map.set(slug, job);
+      } else {
+        pending.push(job);
+      }
+    }
+    pending.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    return { bookJobMap: map, pendingJobs: pending };
+  }, [books, jobs]);
+  const pendingNames = new Set(pendingJobs.map((j) => j.file_name));
+  const visibleStaging = stagingNames.filter((n) => !pendingNames.has(n));
+  const hasInlineJobs = pendingJobs.length > 0 || visibleStaging.length > 0;
+
   const renderDraggableBook = (book: BookSummary, depth: number) => {
+    const attachedJob = bookJobMap.get(book.slug);
     const isMultiSelected = selectedSlugs.length > 1 && selectedSet.has(book.slug);
     const isDragging = draggingSet.has(book.slug);
 
@@ -554,6 +587,9 @@ export const SourceExplorerTree: React.FC<SourceExplorerTreeProps> = ({
           onItemClick: (e, openItem) => handleItemClick(book, e, openItem),
           onItemContextMenu: (e) => handleItemContextMenu(book, e),
         })}
+        {attachedJob && (
+          <BookJobProgress job={attachedJob} onCancel={onCancelJob} onDismiss={onDismissJob} />
+        )}
       </div>
     );
   };
@@ -1074,10 +1110,22 @@ export const SourceExplorerTree: React.FC<SourceExplorerTreeProps> = ({
       {inlineCreateParent === '' && renderInlineCreateRow(0)}
 
       {/* Tree Content */}
+      {/* New uploads appear immediately as rows, with progress under the name */}
+      {hasInlineJobs && (
+        <div role="list" data-testid="inline-jobs" className="mb-0.5 space-y-0.5">
+          {visibleStaging.map((name) => (
+            <StagingRow key={`staging:${name}`} name={name} />
+          ))}
+          {pendingJobs.map((job) => (
+            <PendingJobRow key={job.job_id} job={job} onCancel={onCancelJob} onDismiss={onDismissJob} />
+          ))}
+        </div>
+      )}
+
       {tree.subfolders.length === 0 &&
       tree.books.length === 0 &&
       inlineCreateParent === null ? (
-        emptyPlaceholder
+        hasInlineJobs ? null : emptyPlaceholder
       ) : (
         <div role="list" className="space-y-0.5">
           {tree.subfolders.map((folder) => renderFolderNode(folder, 0))}

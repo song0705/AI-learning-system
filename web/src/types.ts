@@ -431,6 +431,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   error?: string;
+  /** Generation was stopped mid-way; content is the partial answer. */
+  stopped?: boolean;
   selected_text?: string;
   canvas_markdown?: string | null;
   terminal_prompt?: string | null;

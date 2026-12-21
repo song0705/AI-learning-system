@@ -32,17 +32,17 @@ function asNumberArray(input: unknown, fallback: number[]): number[] {
 
 function defaultLegend(states: LegendItem['state'][]): LegendItem[] {
   const map: Record<LegendItem['state'], string> = {
-    read: '蓝色「读」= 本步读取的源位置',
-    write: '橙色「写」= 本步被修改 / 写入的格',
-    compare: '紫色「比」= 本步参与比较的元素',
-    swap: '红色「换」= 本步交换的两个位置',
-    done: '绿色「定」= 已最终归位 / 确定加入结果',
-    active: '青蓝「焦」= 当前处理的焦点节点',
-    empty: '虚线空槽 = 尚未写入',
-    stale: '虚线 = 尚未被覆盖的旧值',
-    rejected: '更新被拒绝',
-    sub: '小数字 = 原下标（不是键）',
-    red_edge: '粗红边 = 红黑树红链接',
+    read: '蓝 读取',
+    write: '橙 本步写入',
+    compare: '蓝虚线 比较',
+    swap: '红 交换',
+    done: '绿 已确定',
+    active: '橙 当前处理',
+    empty: '虚线 空槽',
+    stale: '删除线 旧值',
+    rejected: '红虚线 被拒绝',
+    sub: '小字 原下标',
+    red_edge: '红边 红链接',
     default: '常规格',
   };
   return states.map((state) => ({ state, label: map[state] }));
@@ -373,9 +373,9 @@ function buildKeyIndexedCounting(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     ],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: '初始状态：aux[] 为空，count[] 全 0。a[] 下方的小数字是原下标（不是键），用来检验排序的稳定性。',
-      detail: `a[0..${n - 1}] 已给定，aux 为空，count 全 0。\n点「下一步」开始阶段 1：统计频率（逐步：每次改变一个数组格；也可切「按阶段」一次看完每轮结果）。`,
+      detail: `a[0..${n - 1}] 已给定，aux 为空，count 全 0。`,
       activeLines: [2],
       vars: [
         { name: 'N', value: n },
@@ -618,9 +618,9 @@ function buildLsdRadixSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `初始数组共 ${n} 个长度为 ${W} 的字符串，将从最右列 d = ${W - 1} 向左依次排序到 d = 0。`,
-      detail: '点「下一步」开始按最低位做第一趟键索引计数，或切「按阶段」直接查看每趟结束后的数组快照。',
+      detail: '从最低位开始，每趟做一次键索引计数。',
       activeLines: [1],
       structures: [
         {
@@ -784,9 +784,9 @@ function buildInsertionSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: '默认 a[0] 自身有序，从 i = 1 起逐个向左插入到合适位置。',
-      detail: '点击「下一步」逐步查看比较与交换，或切换到「按阶段」查看每轮外层循环结束时的数组状态。',
+      detail: '每轮外层循环把一个元素插入到左侧有序区。',
       activeLines: [1],
       structures: [
         {
@@ -919,9 +919,9 @@ function buildSelectionSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: '初始数组尚未划分有序前缀，将从 i = 0 起依次选出剩余最小元素。',
-      detail: '点击「下一步」开始扫描最小值。',
+      detail: '从 i = 0 开始扫描剩余部分的最小值。',
       activeLines: [1],
       structures: [
         {
@@ -1049,7 +1049,7 @@ function buildShellSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `使用 Knuth 增量序列 ${gaps.join(' → ')}，先大步长粗排，最后 h = 1 收尾。`,
       detail: '蓝色标记当前同余子序列，红色标记跨步交换的两个元素。',
       activeLines: [1],
@@ -1278,7 +1278,7 @@ function buildMergeSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `将长度为 1 的子数组两两归并，步长按 sz = ${sizes.join(', ')} 倍增。`,
       detail: '相等时优先取左半 aux[i]，保证归并排序稳定。',
       activeLines: [1],
@@ -1514,7 +1514,7 @@ function buildQuickSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示原下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: '每次切分选定区间最左元素作为基准 v，双指针向中间夹逼并让 v 永久落位。',
       detail: '绿色格表示已经最终落位的切分基准，后续递归不会再移动它们。',
       activeLines: [1],
@@ -1777,9 +1777,9 @@ function buildHeapSort(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示结点下标', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `初始输入按 1..${N} 映射为完全二叉树，但尚未满足最大堆序。`,
-      detail: '点「下一步」从最后一个非叶结点 k = ⌊N/2⌋ 开始自底向上下沉建堆。',
+      detail: '从最后一个非叶结点 k = ⌊N/2⌋ 开始自底向上下沉建堆。',
       activeLines: [1],
       structures: buildDualStructures(N, {}),
     },
@@ -1999,7 +1999,7 @@ function buildUnionFind(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示子树大小 sz', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `初始每个触点自成一棵单结点树：id[i] = i，sz[i] = 1，共 ${n} 个连通分量。`,
       detail: '上方 id[]/sz[] 与下方森林树图完全联动，每步按小树挂大树原则合并。',
       activeLines: [1],
@@ -2214,7 +2214,7 @@ function buildBst(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示子树大小 sz', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `初始为空树，将依次插入 ${keys.join('、')}。`,
       detail: '每次插入从根出发按大小向左/向右比较，命中空链接即挂接新结点。',
       activeLines: [1],
@@ -2546,7 +2546,7 @@ function buildDijkstra(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示前驱/距离', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `初始化 distTo[${g.start}] = 0，其余顶点为 ∞，将起点 ${g.start} 入优先队列。`,
       detail: '每轮从 IndexMinPQ 弹出距离最小的顶点 v 永久确定（变绿），再松弛其全部出边。',
       activeLines: [1],
@@ -2735,9 +2735,9 @@ function buildBfsOrDfs(raw: RawAlgoVizSpec, mode: 'bfs' | 'dfs'): RawAlgoVizSpec
     toggles: [{ id: 'showSub', label: '显示父结点', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `标记起点 ${g.start} 并放入${isBfs ? '队列' : '栈'}。`,
-      detail: '点「下一步」观察搜索树边与待扩展容器的同步演化。',
+      detail: '搜索树边与待扩展容器同步变化。',
       activeLines: [1],
       structures: makeStructures(null, null, null, false),
     },
@@ -2874,9 +2874,9 @@ function buildKruskal(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     toggles: [{ id: 'showSub', label: '显示并查集根', defaultValue: true, controls: 'sub' }],
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `将全部 ${g.edges.length} 条边按权升序排列，依次检查是否成环。`,
-      detail: '点「下一步」观察每条候选边被采纳（橙→绿）或成环舍弃（虚线）。',
+      detail: '候选边按权值升序检查：采纳（橙→绿）或成环舍弃（虚线）。',
       activeLines: [1],
       structures: makeStructures(null, null),
     },
@@ -3006,9 +3006,9 @@ function buildPrim(raw: RawAlgoVizSpec): RawAlgoVizSpec {
     subtitle: raw.subtitle || `切分定理  |  每次贪心选连接树内与树外的最小权横切边`,
     phases,
     initial: {
-      title: '尚未开始',
+      title: '初始状态',
       caption: `顶点 ${g.start} 首先进入树，蓝色边为当前所有横切边。`,
-      detail: '点「下一步」逐次吸纳权值最小的横切边与新顶点。',
+      detail: '每次吸纳权值最小的横切边与新顶点。',
       activeLines: [1],
       structures: makeStructures(null, null),
     },
@@ -3024,16 +3024,15 @@ function buildPrim(raw: RawAlgoVizSpec): RawAlgoVizSpec {
 // 10. Visual Shortest-Path Family (Dijkstra vs DAG vs Bellman-Ford, Topo, Floyd)
 // ---------------------------------------------------------------------------
 const SP_LEGEND: LegendItem[] = [
-  { state: 'empty', shape: 'circle', label: '暂定距离 = ∞' },
-  { state: 'read', shape: 'circle', label: '有暂定距离、未确定' },
+  { state: 'empty', shape: 'circle', label: '∞ 未到达' },
+  { state: 'read', shape: 'circle', label: '暂定' },
+  { state: 'write', shape: 'circle', label: '本步更新' },
   { state: 'done', shape: 'circle', label: '已确定' },
-  { state: 'active', shape: 'circle', label: '本步正在处理' },
-  { state: 'write', shape: 'circle', label: '本步被更新' },
-  { state: 'rejected', shape: 'dashed_circle', label: '更新被拒绝' },
+  { state: 'rejected', shape: 'dashed_circle', label: '被拒绝' },
 ];
 
 const SP_LEGEND_NOTE =
-  '圆内三行：顶点名 / 暂定距离 / 前驱（←x）。边的颜色：绿 = 候选优于当前值（更新）；灰 = 不更新；红虚线 = 被拒绝。\n候选值 = dist[u] + w(u,v)；当前暂定值（incumbent）= 目前存在 dist[v] 里的最好方案。只有「候选 < 当前值」才更新。';
+  '圆内：顶点 / 暂定距离 / ←前驱。只有候选 dist[u] + w(u,v) < 当前 dist[v] 时才更新。';
 
 function fmtDistVal(v: number): string {
   return Number.isFinite(v) ? String(v) : '∞';
@@ -3403,7 +3402,7 @@ function buildDijkstraCompareVariant(raw: RawAlgoVizSpec): RawAlgoVizSpec {
       badgeLabel: 'Dijkstra',
       banner,
       title: '初始化',
-      detail: `将起点 ${g.start} 的距离设为 0，其余顶点设为 ∞。点击「下一步」开始贪心选取距离最小的顶点。`,
+      detail: `将起点 ${g.start} 的距离设为 0，其余顶点设为 ∞。`,
       scanTitle: '待处理顶点',
       scanItems: g.nodeIds.map((id) => ({
         id,
@@ -3717,7 +3716,7 @@ function buildBellmanFord(raw: RawAlgoVizSpec): RawAlgoVizSpec {
       title: '初始化',
       detail: `将 dist[${g.start}] = 0，其余顶点设为 ∞。接下来按固定边序执行 V−1 = ${V - 1} 轮全边松弛。`,
       scanTitle: '扫描轮次',
-      scanSubtitle: '尚未开始',
+      scanSubtitle: '初始状态',
       scanNote,
       scanItems: edgeLabels.map((lbl, i) => ({
         id: g.edges[i].id,

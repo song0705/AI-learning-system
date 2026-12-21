@@ -17,6 +17,7 @@ export default {
         paper: 'rgb(var(--c-paper) / <alpha-value>)',
         panel: 'rgb(var(--c-panel) / <alpha-value>)',
         muted: 'rgb(var(--c-muted) / <alpha-value>)',
+        figure: 'rgb(var(--c-figure) / <alpha-value>)',
         selected: 'rgb(var(--c-selected) / <alpha-value>)',
         line: {
           DEFAULT: 'rgb(var(--c-line) / <alpha-value>)',

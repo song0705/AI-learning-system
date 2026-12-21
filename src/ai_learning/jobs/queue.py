@@ -58,6 +58,14 @@ MAX_JOB_RECORDS = 100
 PROGRESS_THROTTLE_SECONDS = 0.25
 
 
+class JobCancelledError(Exception):
+    """Raised from the progress callback inside the parse thread to abort a cancelled job.
+
+    The queue has a single serial worker, so a cancelled-but-still-parsing job would otherwise
+    keep the worker busy until the whole document finished and block every queued job.
+    """
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -218,6 +226,21 @@ def _cleanup_staging(payload: _JobPayload) -> None:
             payload.staged_path.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+def _list_book_dirs(books_dir: Path) -> set[str]:
+    try:
+        return {p.name for p in books_dir.iterdir() if p.is_dir()}
+    except OSError:
+        return set()
+
+
+def _remove_unfinished_book_dirs(books_dir: Path, before: set[str]) -> None:
+    """Drop half-written book folders created by an aborted parse (never touches finished books)."""
+    for name in _list_book_dirs(books_dir) - before:
+        book_dir = books_dir / name
+        if not (book_dir / "meta.json").exists():
+            shutil.rmtree(book_dir, ignore_errors=True)
 
 
 class AsyncJobManager:
@@ -515,7 +538,10 @@ class AsyncJobManager:
 
         def _progress_cb(cur: int, total: int, msg: str) -> None:
             rec = self._jobs.get(job_id)
-            if rec is None or job_id in self._cancelled_ids:
+            if job_id in self._cancelled_ids:
+                # Abort the extraction thread at the next page boundary
+                raise JobCancelledError(job_id)
+            if rec is None:
                 return
             now = time.monotonic()
             should_emit = (
@@ -877,7 +903,14 @@ class AsyncJobManager:
                         build_moc(payload.books_dir, payload.notes_dir, meta.slug, cfg=cfg)
                     return meta
 
-                meta = await anyio.to_thread.run_sync(_run_extract)
+                books_before = _list_book_dirs(payload.books_dir)
+                try:
+                    meta = await anyio.to_thread.run_sync(_run_extract)
+                except JobCancelledError:
+                    await anyio.to_thread.run_sync(
+                        lambda: _remove_unfinished_book_dirs(payload.books_dir, books_before)
+                    )
+                    raise
                 if job_id in self._cancelled_ids:
                     self._update_job(job_id, status="cancelled", stage_label="已取消")
                     return
@@ -1101,6 +1134,9 @@ class AsyncJobManager:
                         else "补充资料解析完成"
                     ),
                 )
+        except JobCancelledError:
+            logger.info("Job %s (%s) aborted after cancellation", job_id, rec.file_name)
+            self._update_job(job_id, status="cancelled", stage_label="已取消")
         except Exception as exc:
             logger.exception("Job %s (%s) failed", job_id, rec.file_name)
             if job_id not in self._cancelled_ids:

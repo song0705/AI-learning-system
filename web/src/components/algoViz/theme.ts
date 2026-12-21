@@ -1,96 +1,112 @@
 import type { CellState, PointerColor } from '../../utils/algoViz/types';
 
+/**
+ * Warm-paper semantic palette for algo-viz.
+ * Only 4 semantic hues (accent=读, warn=写/当前, ok=完成, bad=冲突) + neutral ink/line.
+ * No glow rings, no gradients, no saturated fills: state is carried by a 1.5px border
+ * and a very light tint so the diagram reads like a textbook figure.
+ */
 export function getCellToneClass(state: CellState | undefined): string {
   switch (state) {
     case 'read':
-      return 'border-[#3B82F6] bg-[#EFF6FF] text-[#1D4ED8] ring-2 ring-[#3B82F6]/15 dark:border-blue-400 dark:bg-blue-950/55 dark:text-blue-200 dark:ring-blue-400/20';
+      return 'border-accent bg-accent/[0.07] text-accent';
     case 'write':
-      return 'border-[#F97316] bg-[#FFF7ED] text-[#C2410C] ring-2 ring-[#F97316]/15 dark:border-orange-400 dark:bg-orange-950/55 dark:text-orange-200 dark:ring-orange-400/20';
-    case 'compare':
-      return 'border-[#8B5CF6] bg-[#F5F3FF] text-[#6D28D9] ring-2 ring-[#8B5CF6]/15 dark:border-violet-400 dark:bg-violet-950/55 dark:text-violet-200 dark:ring-violet-400/20';
-    case 'swap':
-      return 'border-[#EF4444] bg-[#FEF2F2] text-[#B91C1C] ring-2 ring-[#EF4444]/15 dark:border-rose-400 dark:bg-rose-950/55 dark:text-rose-200 dark:ring-rose-400/20';
-    case 'done':
-      return 'border-[#10B981] bg-[#ECFDF5] text-[#047857] dark:border-emerald-500/80 dark:bg-emerald-950/45 dark:text-emerald-200';
     case 'active':
-      return 'border-[#B45309] bg-[#FFFBEB] text-[#92400E] ring-2 ring-[#F59E0B]/20 dark:border-amber-400 dark:bg-amber-950/55 dark:text-amber-200 dark:ring-amber-400/20';
+      return 'border-warn bg-warn/[0.08] text-warn';
+    case 'compare':
+      return 'border-dashed border-accent bg-panel text-accent';
+    case 'swap':
     case 'rejected':
-      return 'border-dashed border-[#EF4444] bg-[#FEF2F2] text-[#B91C1C] ring-2 ring-[#EF4444]/15 dark:border-rose-400 dark:bg-rose-950/55 dark:text-rose-200 dark:ring-rose-400/20';
+      return 'border-dashed border-bad bg-bad/[0.06] text-bad';
+    case 'done':
+      return 'border-ok/70 bg-ok/[0.07] text-ok';
     case 'empty':
-      return 'border-dashed border-[#CBD5E1] bg-[#F1F5F9]/80 text-[#94A3B8] dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-500';
+      return 'border-dashed border-line-strong bg-transparent text-ink-3';
     case 'stale':
-      return 'border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8] dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-500';
+      return 'border-dashed border-line-strong bg-transparent text-ink-3 line-through decoration-ink-3/60';
     case 'default':
     default:
-      return 'border-[#CBD5E1] bg-white text-[#0F172A] dark:border-slate-700 dark:bg-[#162235] dark:text-slate-100';
+      return 'border-line-strong bg-panel text-ink';
   }
 }
 
 export function getPointerBadgeClass(color: PointerColor | undefined): string {
   switch (color) {
     case 'orange':
-      return 'bg-[#FFF7ED] text-[#C2410C] border-[#FDBA74] dark:bg-orange-950/70 dark:text-orange-300 dark:border-orange-700/70';
+      return 'bg-transparent text-warn border-warn/50';
     case 'emerald':
-      return 'bg-[#ECFDF5] text-[#047857] border-[#6EE7B7] dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-700/70';
-    case 'violet':
-      return 'bg-[#F5F3FF] text-[#6D28D9] border-[#C4B5FD] dark:bg-violet-950/70 dark:text-violet-300 dark:border-violet-700/70';
+      return 'bg-transparent text-ok border-ok/50';
     case 'rose':
-      return 'bg-[#FEF2F2] text-[#B91C1C] border-[#FCA5A5] dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-700/70';
+      return 'bg-transparent text-bad border-bad/50';
     case 'slate':
-      return 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1] dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+    case 'violet':
+      return 'bg-transparent text-ink-2 border-line-strong';
     case 'blue':
     default:
-      return 'bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD] dark:bg-blue-950/70 dark:text-blue-300 dark:border-blue-700/70';
+      return 'bg-transparent text-accent border-accent/50';
   }
 }
 
-export function getSvgNodePalette(
-  state: CellState | undefined,
-  isDark: boolean
-): { fill: string; stroke: string; text: string; sub: string; dash?: string } {
-  if (isDark) {
-    switch (state) {
-      case 'read':
-        return { fill: '#172554', stroke: '#60A5FA', text: '#DBEAFE', sub: '#93C5FD' };
-      case 'write':
-        return { fill: '#431407', stroke: '#FB923C', text: '#FFEDD5', sub: '#FDBA74' };
-      case 'compare':
-        return { fill: '#2E1065', stroke: '#A78BFA', text: '#EDE9FE', sub: '#C4B5FD' };
-      case 'swap':
-        return { fill: '#450A0A', stroke: '#F87171', text: '#FEE2E2', sub: '#FCA5A5' };
-      case 'done':
-        return { fill: '#064E3B', stroke: '#34D399', text: '#D1FAE5', sub: '#6EE7B7' };
-      case 'active':
-        return { fill: '#451A03', stroke: '#F59E0B', text: '#FEF3C7', sub: '#FCD34D' };
-      case 'rejected':
-        return { fill: '#450A0A', stroke: '#F87171', text: '#FEE2E2', sub: '#FCA5A5', dash: '5 3' };
-      case 'empty':
-      case 'stale':
-        return { fill: '#0F172A', stroke: '#475569', text: '#64748B', sub: '#475569', dash: '4 3' };
-      default:
-        return { fill: '#162235', stroke: '#475569', text: '#F1F5F9', sub: '#94A3B8' };
-    }
-  }
+type NodePalette = { fill: string; stroke: string; text: string; sub: string; dash?: string };
+
+const LIGHT = {
+  panel: '#FFFFFF',
+  paper: '#F4F2ED',
+  ink: '#1F1F1F',
+  ink2: '#5F5E5A',
+  ink3: '#9A9893',
+  line: '#D5D2CA',
+  accent: '#2B5797',
+  accentTint: '#F0F3F8',
+  warn: '#9A5B2E',
+  warnTint: '#F8F1EA',
+  ok: '#3F7D58',
+  okTint: '#EFF5F1',
+  bad: '#B23B3B',
+  badTint: '#FAEFED',
+};
+
+const DARK = {
+  panel: '#24231F',
+  paper: '#1B1A17',
+  ink: '#E8E6E1',
+  ink2: '#A6A39B',
+  ink3: '#75726B',
+  line: '#47443C',
+  accent: '#8FB3E8',
+  accentTint: '#2A2F38',
+  warn: '#D79A6B',
+  warnTint: '#352B22',
+  ok: '#7FB894',
+  okTint: '#26302A',
+  bad: '#C85C5C',
+  badTint: '#362322',
+};
+
+export function getVizInk(isDark: boolean) {
+  return isDark ? DARK : LIGHT;
+}
+
+export function getSvgNodePalette(state: CellState | undefined, isDark: boolean): NodePalette {
+  const c = isDark ? DARK : LIGHT;
   switch (state) {
     case 'read':
-      return { fill: '#EFF6FF', stroke: '#2563EB', text: '#1E3A8A', sub: '#2563EB' };
+      return { fill: c.accentTint, stroke: c.accent, text: c.ink, sub: c.accent };
     case 'write':
-      return { fill: '#ECFDF5', stroke: '#059669', text: '#065F46', sub: '#059669' };
-    case 'compare':
-      return { fill: '#F5F3FF', stroke: '#7C3AED', text: '#5B21B6', sub: '#7C3AED' };
-    case 'swap':
-      return { fill: '#FEF2F2', stroke: '#DC2626', text: '#991B1B', sub: '#DC2626' };
-    case 'done':
-      return { fill: '#ECFDF5', stroke: '#10B981', text: '#047857', sub: '#059669' };
     case 'active':
-      return { fill: '#FFFBEB', stroke: '#B45309', text: '#78350F', sub: '#B45309' };
+      return { fill: c.warnTint, stroke: c.warn, text: c.ink, sub: c.warn };
+    case 'compare':
+      return { fill: c.panel, stroke: c.accent, text: c.ink, sub: c.accent, dash: '4 3' };
+    case 'swap':
     case 'rejected':
-      return { fill: '#FEF2F2', stroke: '#EF4444', text: '#B91C1C', sub: '#DC2626', dash: '5 3' };
+      return { fill: c.badTint, stroke: c.bad, text: c.ink, sub: c.bad, dash: '4 3' };
+    case 'done':
+      return { fill: c.okTint, stroke: c.ok, text: c.ink, sub: c.ok };
     case 'empty':
     case 'stale':
-      return { fill: '#F8FAFC', stroke: '#CBD5E1', text: '#64748B', sub: '#94A3B8', dash: '4 3' };
+      return { fill: c.paper, stroke: c.line, text: c.ink3, sub: c.ink3, dash: '4 3' };
     default:
-      return { fill: '#FFFFFF', stroke: '#94A3B8', text: '#0F172A', sub: '#64748B' };
+      return { fill: c.panel, stroke: c.line, text: c.ink, sub: c.ink2 };
   }
 }
 
@@ -98,25 +114,25 @@ export function getSvgEdgeStyle(
   state: string | undefined,
   isDark: boolean
 ): { stroke: string; width: number; dash?: string } {
+  const c = isDark ? DARK : LIGHT;
   switch (state) {
     case 'red':
-      return { stroke: isDark ? '#F87171' : '#DC2626', width: 3 };
-    case 'read':
-      return { stroke: isDark ? '#60A5FA' : '#3B82F6', width: 2.5 };
-    case 'write':
-      return { stroke: isDark ? '#FB923C' : '#F97316', width: 2.8 };
-    case 'done':
-      return { stroke: isDark ? '#34D399' : '#10B981', width: 2.8 };
-    case 'compare':
-      return { stroke: isDark ? '#A78BFA' : '#8B5CF6', width: 2.5 };
     case 'swap':
-      return { stroke: isDark ? '#F87171' : '#EF4444', width: 2.8 };
+      return { stroke: c.bad, width: 2 };
     case 'rejected':
-      return { stroke: isDark ? '#F87171' : '#EF4444', width: 2.5, dash: '6 4' };
+      return { stroke: c.bad, width: 1.6, dash: '5 4' };
+    case 'read':
+    case 'compare':
+      return { stroke: c.accent, width: 2 };
+    case 'write':
+    case 'active':
+      return { stroke: c.warn, width: 2.2 };
+    case 'done':
+      return { stroke: c.ok, width: 2.2 };
     case 'dashed':
     case 'stale':
-      return { stroke: isDark ? '#475569' : '#CBD5E1', width: 1.5, dash: '5 4' };
+      return { stroke: c.line, width: 1.2, dash: '4 4' };
     default:
-      return { stroke: isDark ? '#475569' : '#94A3B8', width: 1.75 };
+      return { stroke: isDark ? '#6B675E' : '#B5B1A8', width: 1.3 };
   }
 }

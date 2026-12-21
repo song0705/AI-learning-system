@@ -20,6 +20,10 @@ test('restore the last subject even if empty or later in the list', () => {
   const source = restore({slug:'uf', chapterId:'ch01', source:true});
   assert.equal(source.kind, 'chapter');
   assert.equal(source.source, true);
+  assert.equal(source.compare, false);
+  const compare = restore({slug:'uf', chapterId:'ch01', compare:true});
+  assert.equal(compare.kind, 'chapter');
+  assert.equal(compare.compare, true);
 });
 
 test('deleted or moved documents fall back to their original subject', () => {

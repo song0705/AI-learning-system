@@ -26,64 +26,95 @@ function buildBridgeStyleAndScript(instanceId: string): { style: string; script:
   const style = `
 :root, :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f8fb;
+  /* Warm-paper palette shared with the workbench.
+     --bg = figure tint (separates the widget from the white note page);
+     --surface = white plates (canvas, nodes, cells, code) that sit on it. */
+  --bg: #f4f2ed;
   --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --border: #dce4ee;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --text-subtle: #64748b;
-  --accent: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --accent-border: #93c5fd;
-  --green: #059669;
-  --green-soft: #ecfdf5;
-  --green-border: #86efac;
-  --amber: #b45309;
-  --amber-soft: #fffbeb;
-  --amber-border: #f3d8a8;
-  --red: #dc2626;
-  --red-soft: #fef2f2;
-  --red-border: #fca5a5;
+  --surface-2: #ebe8e1;
+  --border: #dedad1;
+  --border-strong: #cfcbc2;
+  --text: #1f1f1f;
+  --text-muted: #5f5e5a;
+  --text-subtle: #9a9893;
+  --accent: #2b5797;
+  --accent-soft: rgba(43, 87, 151, 0.07);
+  --accent-border: rgba(43, 87, 151, 0.38);
+  --green: #3f7d58;
+  --green-soft: rgba(63, 125, 88, 0.08);
+  --green-border: rgba(63, 125, 88, 0.38);
+  --amber: #9a5b2e;
+  --amber-soft: rgba(154, 91, 46, 0.08);
+  --amber-border: rgba(154, 91, 46, 0.38);
+  --red: #b23b3b;
+  --red-soft: rgba(178, 59, 59, 0.07);
+  --red-border: rgba(178, 59, 59, 0.38);
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 4px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0c1424;
-  --surface: #111b2e;
-  --surface-2: #162235;
-  --border: #25334a;
-  --text: #f1f5f9;
-  --text-muted: #cbd5e1;
-  --text-subtle: #94a3b8;
-  --accent: #38bdf8;
-  --accent-soft: rgba(14, 165, 233, 0.14);
-  --accent-border: rgba(56, 189, 248, 0.45);
-  --green: #34d399;
-  --green-soft: rgba(16, 185, 129, 0.14);
-  --green-border: rgba(52, 211, 153, 0.45);
-  --amber: #fbbf24;
-  --amber-soft: rgba(245, 158, 11, 0.14);
-  --amber-border: rgba(251, 191, 36, 0.42);
-  --red: #f87171;
-  --red-soft: rgba(239, 68, 68, 0.14);
-  --red-border: rgba(248, 113, 113, 0.45);
+  --bg: #1b1a17;
+  --surface: #2a2925;
+  --surface-2: #33312b;
+  --border: #3d3b34;
+  --border-strong: #4d4a42;
+  --text: #e8e6e1;
+  --text-muted: #a6a39b;
+  --text-subtle: #75726b;
+  --accent: #8fb3e8;
+  --accent-soft: rgba(143, 179, 232, 0.10);
+  --accent-border: rgba(143, 179, 232, 0.40);
+  --green: #7fb894;
+  --green-soft: rgba(127, 184, 148, 0.10);
+  --green-border: rgba(127, 184, 148, 0.40);
+  --amber: #d79a6b;
+  --amber-soft: rgba(215, 154, 107, 0.10);
+  --amber-border: rgba(215, 154, 107, 0.40);
+  --red: #c85c5c;
+  --red-soft: rgba(200, 92, 92, 0.12);
+  --red-border: rgba(200, 92, 92, 0.42);
 }
 * { box-sizing: border-box; }
+/* No programming ligatures: beginners must see -> and != literally (font shorthand would reset inherited values) */
+*, *::before, *::after {
+  font-variant-ligatures: none !important;
+  font-feature-settings: "liga" 0, "calt" 0 !important;
+}
 html, body {
   margin: 0;
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
-  line-height: 1.5;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.55;
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 body {
-  padding: 14px;
+  padding: 12px 14px;
 }
+/* Quiet defaults: widgets inherit a textbook look even if the author forgets to style them */
 button, select, input {
   font-family: inherit;
+  font-size: 12px;
 }
+button {
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 3px 9px;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+button:disabled { opacity: 0.45; cursor: default; }
+code, pre, kbd, samp { font-family: var(--font-mono); }
+svg text { font-family: var(--font-sans); }
 `.trim();
 
   const script = `
